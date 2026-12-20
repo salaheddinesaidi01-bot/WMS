@@ -2,7 +2,14 @@
 
 Ce guide décrit comment générer l'installateur autonome Windows (`Mini-ERP-Stock-Setup-0.1.0.exe`) fonctionnant sur un réseau local (LAN).
 
-## Prérequis (sur la machine de build Windows x64)
+## Option rapide — Build automatique via GitHub Actions (sans PC de build)
+Un workflow est prêt dans `.github/workflows/build-windows.yml`.
+1. Ouvrez l'onglet **Actions** sur GitHub → **Build Windows Installer (.exe)**.
+2. Cliquez sur **Run workflow** (ou poussez un tag `v0.1.0`).
+3. À la fin du job (~5 min), téléchargez l'artifact **`Mini-ERP-Stock-Windows-Installer`** contenant `Mini-ERP-Stock-Setup-0.1.0.exe`.
+
+## Option manuelle — Build local sur un PC Windows x64
+### Prérequis
 - Node.js 22 LTS
 - Les binaires portables officiels **PostgreSQL 16 Windows x64** (archive ZIP EnterpriseDB : *PostgreSQL Binaries*).
 

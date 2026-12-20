@@ -16,6 +16,9 @@ const PG_PORT = 5433; // Port dédié pour éviter tout conflit avec un PostgreS
 const PG_DB = "wms_erp";
 const PG_USER = "postgres";
 
+// Évite les caractères spéciaux (&, espaces) dans userData/pgdata sur Windows
+app.setName("mini-erp-stock");
+
 let mainWindow = null;
 let nextProcess = null;
 let pgStartedByUs = false;

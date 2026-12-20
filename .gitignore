@@ -33,4 +33,5 @@ Thumbs.db
 
 # Electron builds (Phase 4)
 /release/
+/build-electron/
 /vendor/postgres-win/

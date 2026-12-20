@@ -1,19 +1,14 @@
 appId: dz.wms.mini-erp
-productName: Mini-ERP Stock & Facturation
+productName: Mini-ERP Stock et Facturation
 copyright: Copyright © 2026
 
 directories:
+  app: build-electron/app
   output: release
 
-files:
-  - electron/**/*
-  - package.json
+afterPack: scripts/after-pack.cjs
 
 extraResources:
-  - from: .next/standalone
-    to: standalone
-    filter:
-      - "**/*"
   - from: prisma
     to: prisma
     filter:
@@ -21,6 +16,8 @@ extraResources:
       - "migrations/**/*"
   - from: scripts/init-standalone-db.mjs
     to: scripts/init-standalone-db.mjs
+  - from: electron/configure-firewall.bat
+    to: configure-firewall.bat
   - from: vendor/postgres-win
     to: postgres
     filter:
@@ -29,6 +26,7 @@ extraResources:
       - "share/**/*"
 
 win:
+  signAndEditExecutable: false
   target:
     - target: nsis
       arch:
@@ -41,5 +39,5 @@ nsis:
   allowToChangeInstallationDirectory: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: "Mini-ERP Stock & Facturation"
+  shortcutName: "Mini-ERP Stock"
   language: "1036"

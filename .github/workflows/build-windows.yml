@@ -1,0 +1,83 @@
+name: Build Windows Installer (.exe)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    env:
+      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}\electron-builder-cache
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install project dependencies
+        run: npm ci
+
+      - name: Download & extract PostgreSQL 16 Windows binaries
+        shell: pwsh
+        run: |
+          $url = "https://get.enterprisedb.com/postgresql/postgresql-16.16-4-windows-x64-binaries.zip"
+          $zipPath = "$env:RUNNER_TEMP\postgres-win.zip"
+          $extractDir = "$env:RUNNER_TEMP\postgres-extract"
+          Write-Host "Téléchargement de PostgreSQL 16 Windows x64..."
+          Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
+          Write-Host "Extraction..."
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          New-Item -ItemType Directory -Force -Path "vendor\postgres-win" | Out-Null
+          foreach ($folder in @("bin", "lib", "share")) {
+            Move-Item -Path "$extractDir\pgsql\$folder" -Destination "vendor\postgres-win\$folder" -Force
+          }
+          Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
+          Remove-Item $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+          if (-not (Test-Path "vendor\postgres-win\bin\initdb.exe")) {
+            throw "initdb.exe introuvable après extraction !"
+          }
+          if (-not (Test-Path "vendor\postgres-win\bin\pg_dump.exe")) {
+            throw "pg_dump.exe introuvable après extraction !"
+          }
+          Write-Host "PostgreSQL portable prêt dans vendor\postgres-win."
+
+      - name: Build Next.js standalone + Prisma Windows client
+        run: npm run build
+
+      - name: Prepare Electron app & standalone bundle
+        run: npm run electron:prepare
+
+      - name: Install Electron & electron-builder
+        run: npm install --no-save electron@35 electron-builder@26
+
+      - name: Build NSIS Windows installer (.exe)
+        run: npx electron-builder --config electron-builder.yml --win nsis --x64 --publish never
+
+      - name: Verify installer output
+        shell: pwsh
+        run: |
+          $exes = Get-ChildItem -Path "release" -Filter "*.exe"
+          if (-not $exes) { throw "Aucun installateur .exe généré dans release/ !" }
+          $exes | Format-Table Name, @{Label="Size (MB)"; Expression={[math]::Round($_.Length / 1MB, 1)}}
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mini-ERP-Stock-Windows-Installer
+          path: release/*.exe
+          retention-days: 30
+          if-no-files-found: error

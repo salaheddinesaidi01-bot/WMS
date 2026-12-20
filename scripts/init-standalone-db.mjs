@@ -1,9 +1,10 @@
 import { createRequire } from "node:module";
+import path from "node:path";
 
-// Résout @prisma/client et bcryptjs depuis le dossier cwd (.next/standalone)
+// Résout @prisma/client et bcryptjs depuis le dossier cwd (resources/standalone)
 const require = createRequire(import.meta.url);
-const { PrismaClient } = require(`${process.cwd()}/node_modules/@prisma/client`);
-const bcrypt = require(`${process.cwd()}/node_modules/bcryptjs`);
+const { PrismaClient } = require(path.join(process.cwd(), "node_modules", "@prisma", "client"));
+const bcrypt = require(path.join(process.cwd(), "node_modules", "bcryptjs"));
 
 const prisma = new PrismaClient();
 
