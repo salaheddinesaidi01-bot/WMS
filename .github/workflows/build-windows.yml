@@ -15,7 +15,6 @@ jobs:
     timeout-minutes: 25
 
     env:
-      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}\electron-builder-cache
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
     steps:
@@ -65,6 +64,8 @@ jobs:
         run: npm install --no-save electron@35 electron-builder@26
 
       - name: Build NSIS Windows installer (.exe)
+        env:
+          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}\electron-builder-cache
         run: npx electron-builder --config electron-builder.yml --win nsis --x64 --publish never
 
       - name: Verify installer output
