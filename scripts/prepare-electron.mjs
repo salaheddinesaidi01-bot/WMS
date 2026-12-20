@@ -102,6 +102,10 @@ fs.cpSync(path.join(root, "electron"), path.join(appStageDir, "electron"), {
 
 // 8. Copier standalone vers build-electron/standalone (évite les filtres de dossiers cachés .next)
 fs.cpSync(standaloneDir, standaloneStageDir, { recursive: true });
+for (const envName of [".env", ".env.local", ".env.production"]) {
+  const envPath = path.join(standaloneStageDir, envName);
+  if (fs.existsSync(envPath)) fs.unlinkSync(envPath);
+}
 
 // 9. Vérifications spécifiques Windows
 const winEngine = path.join(

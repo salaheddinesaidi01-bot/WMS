@@ -28,6 +28,7 @@ exports.default = async function afterPack(context) {
   const checks = [
     path.join(dst, "server.js"),
     path.join(dst, ".next", "static"),
+    path.join(dst, "node_modules", "next"),
     path.join(dst, "node_modules", "bcryptjs"),
     path.join(dst, "node_modules", "@prisma", "client"),
     path.join(dst, "node_modules", "pdfkit", "js", "standard-fonts"),

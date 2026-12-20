@@ -21,13 +21,66 @@ app.setName("mini-erp-stock");
 
 let mainWindow = null;
 let nextProcess = null;
+let nextExitInfo = null;
 let pgStartedByUs = false;
 let isShuttingDown = false;
+let logStream = null;
+const recentServerLogs = [];
+
+function getLogFilePath() {
+  return path.join(app.getPath("userData"), "app.log");
+}
+
+function initLogger() {
+  const dir = app.getPath("userData");
+  fs.mkdirSync(dir, { recursive: true });
+  logStream = fs.createWriteStream(getLogFilePath(), { flags: "a" });
+  logLine("==========================================");
+  logLine(`Démarrage Mini-ERP v${app.getVersion()} (${process.platform} ${process.arch})`);
+}
+
+function logLine(message) {
+  const line = `[${new Date().toISOString()}] ${message}`;
+  if (logStream && !logStream.destroyed) {
+    logStream.write(`${line}\n`);
+  }
+  recentServerLogs.push(line);
+  if (recentServerLogs.length > 40) {
+    recentServerLogs.shift();
+  }
+}
+
+function appendChildOutput(tag, chunk) {
+  const text = chunk.toString("utf8");
+  for (const raw of text.split(/\r?\n/)) {
+    const trimmed = raw.trimEnd();
+    if (trimmed) logLine(`[${tag}] ${trimmed}`);
+  }
+}
+
+function setSplashStatus(text) {
+  logLine(`[status] ${text}`);
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const escaped = JSON.stringify(text);
+  mainWindow.webContents
+    .executeJavaScript(
+      `var el = document.getElementById("status"); if (el) el.textContent = ${escaped};`,
+      true
+    )
+    .catch(() => {});
+}
 
 function getResourcesBase() {
   return app.isPackaged
     ? process.resourcesPath
     : path.resolve(__dirname, "..");
+}
+
+function getStandaloneDir() {
+  const base = getResourcesBase();
+  return app.isPackaged
+    ? path.join(base, "standalone")
+    : path.join(base, ".next", "standalone");
 }
 
 function getPgPaths() {
@@ -70,11 +123,18 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitForPostgres(pgPaths, timeoutMs = 25000) {
+function execQuiet(file, args, options = {}) {
+  return execFileAsync(file, args, {
+    windowsHide: true,
+    ...options,
+  });
+}
+
+async function waitForPostgres(pgPaths, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      await execFileAsync(pgPaths.pgIsReady, [
+      await execQuiet(pgPaths.pgIsReady, [
         "-h",
         "127.0.0.1",
         "-p",
@@ -87,7 +147,13 @@ async function waitForPostgres(pgPaths, timeoutMs = 25000) {
       await sleep(500);
     }
   }
-  throw new Error("Délai dépassé lors du démarrage de PostgreSQL embarqué.");
+  const pgLogPath = path.join(app.getPath("userData"), "postgres.log");
+  let tail = "";
+  if (fs.existsSync(pgLogPath)) {
+    const lines = fs.readFileSync(pgLogPath, "utf8").trim().split(/\r?\n/);
+    tail = `\n\n${lines.slice(-10).join("\n")}`;
+  }
+  throw new Error(`Délai dépassé lors du démarrage de PostgreSQL embarqué.${tail}`);
 }
 
 async function startEmbeddedPostgres(pgPaths, pgPassword) {
@@ -103,11 +169,12 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
   const env = { ...process.env, PGPASSWORD: pgPassword };
 
   if (!fs.existsSync(pgVersionFile)) {
+    setSplashStatus("Initialisation de la base PostgreSQL (1er lancement)…");
     fs.mkdirSync(dataDir, { recursive: true });
     const pwFile = path.join(app.getPath("userData"), ".pgpass-init");
     fs.writeFileSync(pwFile, pgPassword, { mode: 0o600 });
     try {
-      await execFileAsync(
+      await execQuiet(
         pgPaths.initdb,
         [
           "-D",
@@ -121,15 +188,15 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
         ],
         { env }
       );
+      logLine("initdb terminé avec succès.");
     } finally {
       if (fs.existsSync(pwFile)) fs.unlinkSync(pwFile);
     }
   }
 
-  // Vérifie si PostgreSQL tourne déjà sur ce port
   let alreadyRunning = false;
   try {
-    await execFileAsync(pgPaths.pgIsReady, [
+    await execQuiet(pgPaths.pgIsReady, [
       "-h",
       "127.0.0.1",
       "-p",
@@ -138,12 +205,14 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
       PG_USER,
     ]);
     alreadyRunning = true;
+    logLine("PostgreSQL déjà actif sur le port " + PG_PORT);
   } catch {
     alreadyRunning = false;
   }
 
   if (!alreadyRunning) {
-    await execFileAsync(
+    setSplashStatus("Démarrage du moteur PostgreSQL embarqué…");
+    await execQuiet(
       pgPaths.pgCtl,
       [
         "-D",
@@ -158,11 +227,11 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
     );
     pgStartedByUs = true;
     await waitForPostgres(pgPaths);
+    logLine("PostgreSQL prêt sur 127.0.0.1:" + PG_PORT);
   }
 
-  // Crée la base wms_erp si elle n'existe pas encore
   try {
-    await execFileAsync(
+    const { stdout } = await execQuiet(
       pgPaths.psql,
       [
         "-h",
@@ -177,23 +246,23 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
         `SELECT 1 FROM pg_database WHERE datname='${PG_DB}'`,
       ],
       { env }
-    ).then(async ({ stdout }) => {
-      if (stdout.trim() !== "1") {
-        await execFileAsync(
-          pgPaths.createdb,
-          [
-            "-h",
-            "127.0.0.1",
-            "-p",
-            String(PG_PORT),
-            "-U",
-            PG_USER,
-            PG_DB,
-          ],
-          { env }
-        );
-      }
-    });
+    );
+    if (stdout.trim() !== "1") {
+      await execQuiet(
+        pgPaths.createdb,
+        [
+          "-h",
+          "127.0.0.1",
+          "-p",
+          String(PG_PORT),
+          "-U",
+          PG_USER,
+          PG_DB,
+        ],
+        { env }
+      );
+      logLine(`Base ${PG_DB} créée.`);
+    }
   } catch (err) {
     throw new Error(`Impossible de créer/vérifier la base ${PG_DB} : ${err.message}`);
   }
@@ -204,7 +273,8 @@ async function stopEmbeddedPostgres() {
   const pgPaths = getPgPaths();
   const dataDir = path.join(app.getPath("userData"), "pgdata");
   try {
-    await execFileAsync(pgPaths.pgCtl, ["-D", dataDir, "-m", "fast", "stop"]);
+    await execQuiet(pgPaths.pgCtl, ["-D", dataDir, "-m", "fast", "stop"]);
+    logLine("PostgreSQL arrêté proprement.");
   } catch {
     // Processus déjà arrêté
   } finally {
@@ -213,14 +283,14 @@ async function stopEmbeddedPostgres() {
 }
 
 async function applySchemaMigrations(pgPaths, databaseUrl, pgPassword) {
+  setSplashStatus("Application des migrations de la base…");
   const base = getResourcesBase();
   const migrationsDir = path.join(base, "prisma", "migrations");
   if (!fs.existsSync(migrationsDir)) return;
 
   const env = { ...process.env, DATABASE_URL: databaseUrl, PGPASSWORD: pgPassword };
 
-  // Table de suivi simple des migrations SQL appliquées (autonome, sans CLI prisma)
-  await execFileAsync(
+  await execQuiet(
     pgPaths.psql,
     [
       "-h",
@@ -249,7 +319,7 @@ async function applySchemaMigrations(pgPaths, databaseUrl, pgPassword) {
     const sqlPath = path.join(migrationsDir, name, "migration.sql");
     if (!fs.existsSync(sqlPath)) continue;
 
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execQuiet(
       pgPaths.psql,
       [
         "-h",
@@ -268,7 +338,7 @@ async function applySchemaMigrations(pgPaths, databaseUrl, pgPassword) {
 
     if (stdout.trim() === "1") continue;
 
-    await execFileAsync(
+    await execQuiet(
       pgPaths.psql,
       [
         "-h",
@@ -287,7 +357,7 @@ async function applySchemaMigrations(pgPaths, databaseUrl, pgPassword) {
       { env }
     );
 
-    await execFileAsync(
+    await execQuiet(
       pgPaths.psql,
       [
         "-h",
@@ -303,28 +373,50 @@ async function applySchemaMigrations(pgPaths, databaseUrl, pgPassword) {
       ],
       { env }
     );
+    logLine(`Migration appliquée : ${name}`);
   }
 }
 
+function getPrismaEngineEnv(standaloneDir) {
+  const engineFile = path.join(
+    standaloneDir,
+    "node_modules",
+    ".prisma",
+    "client",
+    process.platform === "win32"
+      ? "query_engine-windows.dll.node"
+      : "libquery_engine-debian-openssl-3.0.x.so.node"
+  );
+  if (fs.existsSync(engineFile)) {
+    return { PRISMA_QUERY_ENGINE_LIBRARY: engineFile };
+  }
+  return {};
+}
+
 async function runInitialSeed(databaseUrl) {
+  setSplashStatus("Vérification du compte administrateur et des paramètres…");
   const base = getResourcesBase();
   const seedScript = path.join(base, "scripts", "init-standalone-db.mjs");
   if (!fs.existsSync(seedScript)) return;
 
-  const standaloneDir = app.isPackaged
-    ? path.join(base, "standalone")
-    : path.join(base, ".next", "standalone");
+  const standaloneDir = getStandaloneDir();
+  const engineEnv = getPrismaEngineEnv(standaloneDir);
 
   await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [seedScript], {
       cwd: standaloneDir,
+      windowsHide: true,
       env: {
         ...process.env,
+        ...engineEnv,
         ELECTRON_RUN_AS_NODE: "1",
         DATABASE_URL: databaseUrl,
       },
-      stdio: "inherit",
+      // IMPORTANT sous Windows GUI : ne jamais utiliser stdio: "inherit"
+      stdio: ["ignore", "pipe", "pipe"],
     });
+    child.stdout.on("data", (chunk) => appendChildOutput("seed", chunk));
+    child.stderr.on("data", (chunk) => appendChildOutput("seed:err", chunk));
     child.on("error", reject);
     child.on("exit", (code) => {
       if (code === 0) resolve();
@@ -334,10 +426,8 @@ async function runInitialSeed(databaseUrl) {
 }
 
 function startNextServer(databaseUrl, authSecret, pgDumpPath) {
-  const base = getResourcesBase();
-  const standaloneDir = app.isPackaged
-    ? path.join(base, "standalone")
-    : path.join(base, ".next", "standalone");
+  setSplashStatus("Démarrage du serveur applicatif local (port 3000)…");
+  const standaloneDir = getStandaloneDir();
   const serverEntry = path.join(standaloneDir, "server.js");
 
   if (!fs.existsSync(serverEntry)) {
@@ -346,12 +436,19 @@ function startNextServer(databaseUrl, authSecret, pgDumpPath) {
     );
   }
 
+  const engineEnv = getPrismaEngineEnv(standaloneDir);
+  nextExitInfo = null;
+
+  logLine(`Lancement Next.js : ${serverEntry}`);
   nextProcess = spawn(process.execPath, [serverEntry], {
     cwd: standaloneDir,
+    windowsHide: true,
     env: {
       ...process.env,
+      ...engineEnv,
       ELECTRON_RUN_AS_NODE: "1",
       NODE_ENV: "production",
+      NEXT_TELEMETRY_DISABLED: "1",
       HOSTNAME: "0.0.0.0", // Écoute sur toutes les interfaces pour le réseau local (LAN)
       PORT: String(APP_PORT),
       DATABASE_URL: databaseUrl,
@@ -359,37 +456,90 @@ function startNextServer(databaseUrl, authSecret, pgDumpPath) {
       COOKIE_SECURE: "false",
       PG_DUMP_PATH: pgDumpPath,
     },
-    stdio: "inherit",
+    // IMPORTANT sous Windows GUI : piper stdout/stderr évite les crashes EBADF/inherit
+    stdio: ["ignore", "pipe", "pipe"],
   });
 
-  nextProcess.on("exit", (code) => {
-    if (!isShuttingDown && code !== 0) {
-      dialog.showErrorBox(
-        "Erreur serveur",
-        `Le serveur interne s'est arrêté de façon inattendue (code ${code}).`
-      );
-      app.quit();
-    }
+  nextProcess.stdout.on("data", (chunk) => appendChildOutput("next", chunk));
+  nextProcess.stderr.on("data", (chunk) => appendChildOutput("next:err", chunk));
+  nextProcess.on("error", (err) => {
+    logLine(`[next:spawn-error] ${err.message}`);
+    nextExitInfo = { code: -1, error: err.message };
+  });
+  nextProcess.on("exit", (code, signal) => {
+    logLine(`[next:exit] code=${code} signal=${signal ?? "none"}`);
+    nextExitInfo = { code, signal };
   });
 }
 
-function waitForHealth(timeoutMs = 30000) {
+function waitForHealth(timeoutMs = 60000) {
+  setSplashStatus("Vérification de la disponibilité du serveur…");
   const deadline = Date.now() + timeoutMs;
+  let lastStatus = null;
+  let lastBody = "";
+  let lastErr = null;
+
   return new Promise((resolve, reject) => {
+    const failWithDetail = (prefix) => {
+      const tail = recentServerLogs.slice(-12).join("\n");
+      const detail = [
+        prefix,
+        lastStatus !== null ? `Dernier statut HTTP : ${lastStatus}` : null,
+        lastBody ? `Réponse : ${lastBody.slice(0, 220)}` : null,
+        lastErr ? `Erreur réseau : ${lastErr}` : null,
+        `Journal : ${getLogFilePath()}`,
+        tail ? `\nDernières lignes du journal :\n${tail}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      reject(new Error(detail));
+    };
+
     const attempt = () => {
-      const req = http.get(`http://127.0.0.1:${APP_PORT}/api/health`, (res) => {
-        res.resume();
-        if (res.statusCode === 200) {
-          resolve();
-        } else if (Date.now() < deadline) {
-          setTimeout(attempt, 400);
-        } else {
-          reject(new Error("Le serveur local ne répond pas."));
+      if (nextExitInfo && !isShuttingDown) {
+        failWithDetail(
+          `Le serveur interne s'est arrêté prématurément (code ${nextExitInfo.code}).`
+        );
+        return;
+      }
+
+      const req = http.get(
+        {
+          hostname: "127.0.0.1",
+          port: APP_PORT,
+          path: "/api/health",
+          timeout: 4000,
+        },
+        (res) => {
+          let body = "";
+          res.on("data", (chunk) => {
+            if (body.length < 512) body += chunk.toString("utf8");
+          });
+          res.on("end", () => {
+            lastStatus = res.statusCode ?? null;
+            lastBody = body.trim();
+            lastErr = null;
+            if (res.statusCode === 200) {
+              logLine("Serveur prêt (HTTP 200 sur /api/health).");
+              resolve();
+            } else if (Date.now() < deadline) {
+              setTimeout(attempt, 600);
+            } else {
+              failWithDetail("Le serveur local ne répond pas correctement.");
+            }
+          });
         }
+      );
+      req.on("timeout", () => {
+        req.destroy();
       });
-      req.on("error", () => {
-        if (Date.now() < deadline) setTimeout(attempt, 400);
-        else reject(new Error("Délai dépassé lors du démarrage du serveur local."));
+      req.on("error", (err) => {
+        lastErr = err.code || err.message;
+        if (Date.now() < deadline) {
+          setTimeout(attempt, 500);
+        } else {
+          failWithDetail("Délai dépassé lors du démarrage du serveur local.");
+        }
       });
       req.end();
     };
@@ -451,7 +601,7 @@ async function stopNextServer() {
 
   if (process.platform === "win32") {
     try {
-      await execFileAsync("taskkill", ["/pid", String(pid), "/T", "/F"]);
+      await execQuiet("taskkill", ["/pid", String(pid), "/T", "/F"]);
     } catch {
       // Déjà terminé
     }
@@ -470,6 +620,9 @@ async function cleanup() {
 
   await stopNextServer();
   await stopEmbeddedPostgres();
+  if (logStream && !logStream.destroyed) {
+    logStream.end();
+  }
 }
 
 const singleLock = app.requestSingleInstanceLock();
@@ -485,6 +638,7 @@ if (!singleLock) {
 
   app.whenReady().then(async () => {
     try {
+      initLogger();
       await createWindow();
       await ensurePortAvailable(APP_PORT);
       const config = loadOrCreateConfig();
@@ -501,10 +655,9 @@ if (!singleLock) {
         await mainWindow.loadURL(`http://127.0.0.1:${APP_PORT}`);
       }
     } catch (error) {
-      dialog.showErrorBox(
-        "Échec du démarrage",
-        error instanceof Error ? error.message : String(error)
-      );
+      const msg = error instanceof Error ? error.message : String(error);
+      logLine(`[FATAL] ${msg}`);
+      dialog.showErrorBox("Échec du démarrage", msg);
       await cleanup();
       app.quit();
     }
