@@ -1,0 +1,242 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum StockMovementType {
+  IN
+  OUT
+  ADJUSTMENT
+}
+
+enum DocumentType {
+  BL
+  INVOICE
+}
+
+enum DocumentStatus {
+  DRAFT
+  VALIDATED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+}
+
+enum PaymentMethod {
+  CASH
+  CHECK
+  TRANSFER
+  OTHER
+}
+
+// ============================================================================
+// AUTHENTIFICATION & PARAMÈTRES ENTREPRISE
+// ============================================================================
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model CompanySettings {
+  id              String   @id @default("default")
+  name            String
+  address         String   @default("")
+  phone           String   @default("")
+  email           String   @default("")
+  logo            String?
+  rc              String   @default("")
+  nif             String   @default("")
+  nis             String   @default("")
+  ai              String   @default("")
+  defaultCurrency String   @default("DZD")
+  defaultVatRate  Decimal  @default(19) @db.Decimal(5, 2)
+  blPrefix        String   @default("BL")
+  invoicePrefix   String   @default("FAC")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+// ============================================================================
+// CATALOGUE & STOCK
+// ============================================================================
+
+model Category {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  description String?
+  products    Product[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model Product {
+  id            String          @id @default(cuid())
+  sku           String          @unique
+  name          String
+  description   String?
+  unit          String          @default("pièce")
+  purchasePrice Decimal         @default(0) @db.Decimal(12, 2)
+  salePrice     Decimal         @default(0) @db.Decimal(12, 2)
+  /// Ne jamais modifier directement : passer exclusivement par StockMovement dans une transaction Prisma.
+  quantity      Decimal         @default(0) @db.Decimal(12, 3)
+  alertLevel    Decimal         @default(5) @db.Decimal(12, 3)
+  categoryId    String?
+  category      Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  movements     StockMovement[]
+  documentItems DocumentItem[]
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([categoryId])
+  @@index([name])
+}
+
+model StockMovement {
+  id               String            @id @default(cuid())
+  type             StockMovementType
+  /// Convention : IN > 0, OUT > 0, ADJUSTMENT = delta signé (+/-)
+  quantity         Decimal           @db.Decimal(12, 3)
+  previousQuantity Decimal?          @db.Decimal(12, 3)
+  newQuantity      Decimal?          @db.Decimal(12, 3)
+  note             String?
+  productId        String
+  product          Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  supplierId       String?
+  supplier         Supplier?         @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  documentId       String?
+  document         Document?         @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  createdAt        DateTime          @default(now())
+
+  @@index([productId, createdAt])
+  @@index([supplierId])
+  @@index([documentId])
+  @@index([createdAt])
+}
+
+// ============================================================================
+// TIERS (FOURNISSEURS & CLIENTS)
+// ============================================================================
+
+model Supplier {
+  id        String          @id @default(cuid())
+  name      String
+  phone     String          @default("")
+  email     String          @default("")
+  address   String          @default("")
+  rc        String          @default("")
+  nif       String          @default("")
+  nis       String          @default("")
+  ai        String          @default("")
+  movements StockMovement[]
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@index([name])
+}
+
+model Client {
+  id        String     @id @default(cuid())
+  name      String
+  phone     String     @default("")
+  email     String     @default("")
+  address   String     @default("")
+  rc        String     @default("")
+  nif       String     @default("")
+  nis       String     @default("")
+  ai        String     @default("")
+  documents Document[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@index([name])
+}
+
+// ============================================================================
+// DOCUMENTS COMMERCIAUX (BL & FACTURES) & PAIEMENTS
+// ============================================================================
+
+model Document {
+  id            String          @id @default(cuid())
+  type          DocumentType
+  number        String          @unique
+  status        DocumentStatus  @default(DRAFT)
+  paymentStatus PaymentStatus   @default(UNPAID)
+  date          DateTime        @default(now())
+  notes         String?
+  subtotalHT    Decimal         @default(0) @db.Decimal(12, 2)
+  vatRate       Decimal         @default(19) @db.Decimal(5, 2)
+  vatAmount     Decimal         @default(0) @db.Decimal(12, 2)
+  totalTTC      Decimal         @default(0) @db.Decimal(12, 2)
+  amountPaid    Decimal         @default(0) @db.Decimal(12, 2)
+  /// Garantit qu'une facture issue d'un BL validé ne déduit jamais le stock deux fois.
+  stockDeducted Boolean         @default(false)
+  clientId      String
+  client        Client          @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  sourceBlId    String?         @unique
+  sourceBl      Document?       @relation("BlToInvoice", fields: [sourceBlId], references: [id], onDelete: SetNull)
+  invoice       Document?       @relation("BlToInvoice")
+  items         DocumentItem[]
+  payments      Payment[]
+  movements     StockMovement[]
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([type, status])
+  @@index([clientId])
+  @@index([date])
+}
+
+model DocumentItem {
+  id          String   @id @default(cuid())
+  documentId  String
+  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  designation String
+  quantity    Decimal  @db.Decimal(12, 3)
+  unitPrice   Decimal  @db.Decimal(12, 2)
+  totalLine   Decimal  @db.Decimal(12, 2)
+
+  @@index([documentId])
+  @@index([productId])
+}
+
+model Payment {
+  id         String        @id @default(cuid())
+  documentId String
+  document   Document      @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  amount     Decimal       @db.Decimal(12, 2)
+  method     PaymentMethod @default(CASH)
+  date       DateTime      @default(now())
+  note       String?
+  createdAt  DateTime      @default(now())
+
+  @@index([documentId])
+  @@index([date])
+}
+
+/// Compteur transactionnel par type de document et année (ex: BL-2026-0001).
+model DocumentSequence {
+  id         String       @id @default(cuid())
+  type       DocumentType
+  year       Int
+  lastNumber Int          @default(0)
+
+  @@unique([type, year])
+}

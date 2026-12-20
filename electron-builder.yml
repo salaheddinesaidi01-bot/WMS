@@ -1,0 +1,45 @@
+appId: dz.wms.mini-erp
+productName: Mini-ERP Stock & Facturation
+copyright: Copyright © 2026
+
+directories:
+  output: release
+
+files:
+  - electron/**/*
+  - package.json
+
+extraResources:
+  - from: .next/standalone
+    to: standalone
+    filter:
+      - "**/*"
+  - from: prisma
+    to: prisma
+    filter:
+      - "schema.prisma"
+      - "migrations/**/*"
+  - from: scripts/init-standalone-db.mjs
+    to: scripts/init-standalone-db.mjs
+  - from: vendor/postgres-win
+    to: postgres
+    filter:
+      - "bin/**/*"
+      - "lib/**/*"
+      - "share/**/*"
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: "Mini-ERP-Stock-Setup-${version}.${ext}"
+
+nsis:
+  oneClick: true
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: "Mini-ERP Stock & Facturation"
+  language: "1036"
