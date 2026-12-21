@@ -473,8 +473,8 @@ async function runInitialSeed(databaseUrl) {
   });
 }
 
-function startNextServer(databaseUrl, authSecret, pgDumpPath) {
-  setSplashStatus("Démarrage du serveur applicatif local (port 3000)…");
+function startNextServer(appPort, databaseUrl, authSecret, pgDumpPath) {
+  setSplashStatus(`Démarrage du serveur applicatif local (port ${appPort})…`);
   const standaloneDir = getStandaloneDir();
   const serverEntry = path.join(standaloneDir, "server.js");
 
@@ -487,7 +487,7 @@ function startNextServer(databaseUrl, authSecret, pgDumpPath) {
   const engineEnv = getPrismaEngineEnv(standaloneDir);
   nextExitInfo = null;
 
-  logLine(`Lancement Next.js : ${serverEntry}`);
+  logLine(`Lancement Next.js sur le port ${appPort} : ${serverEntry}`);
   nextProcess = spawn(process.execPath, [serverEntry], {
     cwd: standaloneDir,
     windowsHide: true,
@@ -498,7 +498,7 @@ function startNextServer(databaseUrl, authSecret, pgDumpPath) {
       NODE_ENV: "production",
       NEXT_TELEMETRY_DISABLED: "1",
       HOSTNAME: "0.0.0.0", // Écoute sur toutes les interfaces pour le réseau local (LAN)
-      PORT: String(APP_PORT),
+      PORT: String(appPort),
       DATABASE_URL: databaseUrl,
       AUTH_SECRET: authSecret,
       COOKIE_SECURE: "false",
@@ -520,7 +520,7 @@ function startNextServer(databaseUrl, authSecret, pgDumpPath) {
   });
 }
 
-function waitForHealth(timeoutMs = 60000) {
+function waitForHealth(appPort, timeoutMs = 60000) {
   setSplashStatus("Vérification de la disponibilité du serveur…");
   const deadline = Date.now() + timeoutMs;
   let lastStatus = null;
@@ -554,7 +554,7 @@ function waitForHealth(timeoutMs = 60000) {
       const req = http.get(
         {
           hostname: "127.0.0.1",
-          port: APP_PORT,
+          port: appPort,
           path: "/api/health",
           timeout: 4000,
         },
@@ -617,25 +617,44 @@ async function createWindow() {
   });
 }
 
-function ensurePortAvailable(port) {
-  return new Promise((resolve, reject) => {
+function canBindHost(port, host) {
+  return new Promise((resolve) => {
     const tester = net.createServer();
     tester.once("error", (err) => {
-      if (err && err.code === "EADDRINUSE") {
-        reject(
-          new Error(
-            `Le port réseau ${port} est déjà utilisé par une autre application. Fermez-la puis relancez le Mini-ERP.`
-          )
-        );
+      if (err && (err.code === "EAFNOSUPPORT" || err.code === "EADDRNOTAVAIL")) {
+        resolve(true);
       } else {
-        reject(err);
+        resolve(false);
       }
     });
     tester.once("listening", () => {
-      tester.close(() => resolve());
+      tester.close(() => resolve(true));
     });
-    tester.listen(port, "0.0.0.0");
+    tester.listen({ port, host, exclusive: true });
   });
+}
+
+async function isAppPortFree(port) {
+  const [v4Loopback, v4Any, v6Loopback] = await Promise.all([
+    canBindHost(port, "127.0.0.1"),
+    canBindHost(port, "0.0.0.0"),
+    canBindHost(port, "::1"),
+  ]);
+  return v4Loopback && v4Any && v6Loopback;
+}
+
+async function findFreeAppPort(startPort = APP_PORT) {
+  for (let p = startPort; p <= startPort + 30; p += 1) {
+    if (await isAppPortFree(p)) {
+      if (p !== startPort) {
+        logLine(`Port ${startPort} occupé par une autre application — utilisation du port ${p}.`);
+      }
+      return p;
+    }
+  }
+  throw new Error(
+    `Aucun port libre trouvé entre ${startPort} et ${startPort + 30}.`
+  );
 }
 
 async function stopNextServer() {
@@ -688,7 +707,7 @@ if (!singleLock) {
     try {
       initLogger();
       await createWindow();
-      await ensurePortAvailable(APP_PORT);
+      const appPort = await findFreeAppPort(APP_PORT);
       const config = loadOrCreateConfig();
       const pgPaths = getPgPaths();
       const pgPort = await startEmbeddedPostgres(pgPaths, config.pgPassword);
@@ -696,11 +715,11 @@ if (!singleLock) {
 
       await applySchemaMigrations(pgPaths, pgPort, databaseUrl, config.pgPassword);
       await runInitialSeed(databaseUrl);
-      startNextServer(databaseUrl, config.authSecret, pgPaths.pgDump);
-      await waitForHealth();
+      startNextServer(appPort, databaseUrl, config.authSecret, pgPaths.pgDump);
+      await waitForHealth(appPort);
 
       if (mainWindow) {
-        await mainWindow.loadURL(`http://127.0.0.1:${APP_PORT}`);
+        await mainWindow.loadURL(`http://127.0.0.1:${appPort}`);
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
