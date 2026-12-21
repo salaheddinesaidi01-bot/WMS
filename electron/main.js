@@ -634,13 +634,36 @@ function canBindHost(port, host) {
   });
 }
 
+function isHttpPortSilent(port, host = "127.0.0.1") {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { hostname: host, port, path: "/api/health", timeout: 800 },
+      (res) => {
+        res.resume();
+        // Un serveur HTTP répond déjà sur ce port !
+        resolve(false);
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.on("error", (err) => {
+      // ECONNREFUSED => rien n'écoute sur ce port
+      resolve(Boolean(err && err.code === "ECONNREFUSED"));
+    });
+    req.end();
+  });
+}
+
 async function isAppPortFree(port) {
-  const [v4Loopback, v4Any, v6Loopback] = await Promise.all([
+  const [silentV4, v4Loopback, v4Any, v6Loopback] = await Promise.all([
+    isHttpPortSilent(port, "127.0.0.1"),
     canBindHost(port, "127.0.0.1"),
     canBindHost(port, "0.0.0.0"),
     canBindHost(port, "::1"),
   ]);
-  return v4Loopback && v4Any && v6Loopback;
+  return silentV4 && v4Loopback && v4Any && v6Loopback;
 }
 
 async function findFreeAppPort(startPort = APP_PORT) {
