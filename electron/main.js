@@ -130,7 +130,42 @@ function execQuiet(file, args, options = {}) {
   });
 }
 
-async function waitForPostgres(pgPaths, timeoutMs = 30000) {
+function readOwnPostgresPort(dataDir) {
+  const pidFile = path.join(dataDir, "postmaster.pid");
+  if (!fs.existsSync(pidFile)) return null;
+  const lines = fs.readFileSync(pidFile, "utf8").split(/\r?\n/);
+  const port = Number.parseInt(lines[3] ?? "", 10);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
+}
+
+function isLocalPortFree(port) {
+  return new Promise((resolve) => {
+    const tester = net.createServer();
+    tester.once("error", () => resolve(false));
+    tester.once("listening", () => {
+      tester.close(() => resolve(true));
+    });
+    tester.listen(port, "127.0.0.1");
+  });
+}
+
+async function findFreeLocalPort(startPort = PG_PORT) {
+  for (let p = startPort; p <= startPort + 30; p += 1) {
+    if (await isLocalPortFree(p)) return p;
+  }
+  return new Promise((resolve, reject) => {
+    const tester = net.createServer();
+    tester.once("error", reject);
+    tester.once("listening", () => {
+      const addr = tester.address();
+      const port = typeof addr === "object" && addr ? addr.port : startPort;
+      tester.close(() => resolve(port));
+    });
+    tester.listen(0, "127.0.0.1");
+  });
+}
+
+async function waitForPostgres(pgPaths, pgPort, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -138,7 +173,7 @@ async function waitForPostgres(pgPaths, timeoutMs = 30000) {
         "-h",
         "127.0.0.1",
         "-p",
-        String(PG_PORT),
+        String(pgPort),
         "-U",
         PG_USER,
       ]);
@@ -194,24 +229,24 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
     }
   }
 
-  let alreadyRunning = false;
+  // Vérifie UNIQUEMENT si NOTRE propre instance pgdata tourne déjà (pas un autre PostgreSQL sur 5433)
+  let ownRunning = false;
+  let pgPort = PG_PORT;
   try {
-    await execQuiet(pgPaths.pgIsReady, [
-      "-h",
-      "127.0.0.1",
-      "-p",
-      String(PG_PORT),
-      "-U",
-      PG_USER,
-    ]);
-    alreadyRunning = true;
-    logLine("PostgreSQL déjà actif sur le port " + PG_PORT);
+    await execQuiet(pgPaths.pgCtl, ["-D", dataDir, "status"]);
+    ownRunning = true;
+    pgPort = readOwnPostgresPort(dataDir) || PG_PORT;
+    logLine(`Instance PostgreSQL interne déjà active sur 127.0.0.1:${pgPort}`);
   } catch {
-    alreadyRunning = false;
+    ownRunning = false;
   }
 
-  if (!alreadyRunning) {
-    setSplashStatus("Démarrage du moteur PostgreSQL embarqué…");
+  if (!ownRunning) {
+    pgPort = await findFreeLocalPort(PG_PORT);
+    if (pgPort !== PG_PORT) {
+      logLine(`Port ${PG_PORT} occupé par un autre service — utilisation du port libre ${pgPort}.`);
+    }
+    setSplashStatus(`Démarrage du moteur PostgreSQL embarqué (port ${pgPort})…`);
     await execQuiet(
       pgPaths.pgCtl,
       [
@@ -220,14 +255,14 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
         "-l",
         logFile,
         "-o",
-        `-p ${PG_PORT} -h 127.0.0.1`,
+        `-p ${pgPort} -h 127.0.0.1`,
         "start",
       ],
       { env }
     );
     pgStartedByUs = true;
-    await waitForPostgres(pgPaths);
-    logLine("PostgreSQL prêt sur 127.0.0.1:" + PG_PORT);
+    await waitForPostgres(pgPaths, pgPort);
+    logLine("PostgreSQL prêt sur 127.0.0.1:" + pgPort);
   }
 
   try {
@@ -237,7 +272,7 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
         "-h",
         "127.0.0.1",
         "-p",
-        String(PG_PORT),
+        String(pgPort),
         "-U",
         PG_USER,
         "-d",
@@ -254,7 +289,7 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
           "-h",
           "127.0.0.1",
           "-p",
-          String(PG_PORT),
+          String(pgPort),
           "-U",
           PG_USER,
           PG_DB,
@@ -264,8 +299,10 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
       logLine(`Base ${PG_DB} créée.`);
     }
   } catch (err) {
-    throw new Error(`Impossible de créer/vérifier la base ${PG_DB} : ${err.message}`);
+    throw new Error(`Impossible de créer/vérifier la base ${PG_DB} sur le port ${pgPort} : ${err.message}`);
   }
+
+  return pgPort;
 }
 
 async function stopEmbeddedPostgres() {
@@ -282,7 +319,7 @@ async function stopEmbeddedPostgres() {
   }
 }
 
-async function applySchemaMigrations(pgPaths, databaseUrl, pgPassword) {
+async function applySchemaMigrations(pgPaths, pgPort, databaseUrl, pgPassword) {
   setSplashStatus("Application des migrations de la base…");
   const base = getResourcesBase();
   const migrationsDir = path.join(base, "prisma", "migrations");
@@ -296,7 +333,7 @@ async function applySchemaMigrations(pgPaths, databaseUrl, pgPassword) {
       "-h",
       "127.0.0.1",
       "-p",
-      String(PG_PORT),
+      String(pgPort),
       "-U",
       PG_USER,
       "-d",
@@ -325,7 +362,7 @@ async function applySchemaMigrations(pgPaths, databaseUrl, pgPassword) {
         "-h",
         "127.0.0.1",
         "-p",
-        String(PG_PORT),
+        String(pgPort),
         "-U",
         PG_USER,
         "-d",
@@ -344,7 +381,7 @@ async function applySchemaMigrations(pgPaths, databaseUrl, pgPassword) {
         "-h",
         "127.0.0.1",
         "-p",
-        String(PG_PORT),
+        String(pgPort),
         "-U",
         PG_USER,
         "-d",
@@ -363,7 +400,7 @@ async function applySchemaMigrations(pgPaths, databaseUrl, pgPassword) {
         "-h",
         "127.0.0.1",
         "-p",
-        String(PG_PORT),
+        String(pgPort),
         "-U",
         PG_USER,
         "-d",
@@ -643,10 +680,10 @@ if (!singleLock) {
       await ensurePortAvailable(APP_PORT);
       const config = loadOrCreateConfig();
       const pgPaths = getPgPaths();
-      const databaseUrl = `postgresql://${PG_USER}:${encodeURIComponent(config.pgPassword)}@127.0.0.1:${PG_PORT}/${PG_DB}?schema=public`;
+      const pgPort = await startEmbeddedPostgres(pgPaths, config.pgPassword);
+      const databaseUrl = `postgresql://${PG_USER}:${encodeURIComponent(config.pgPassword)}@127.0.0.1:${pgPort}/${PG_DB}?schema=public`;
 
-      await startEmbeddedPostgres(pgPaths, config.pgPassword);
-      await applySchemaMigrations(pgPaths, databaseUrl, config.pgPassword);
+      await applySchemaMigrations(pgPaths, pgPort, databaseUrl, config.pgPassword);
       await runInitialSeed(databaseUrl);
       startNextServer(databaseUrl, config.authSecret, pgPaths.pgDump);
       await waitForHealth();
