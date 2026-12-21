@@ -126,6 +126,7 @@ function sleep(ms) {
 function execQuiet(file, args, options = {}) {
   return execFileAsync(file, args, {
     windowsHide: true,
+    timeout: 20000,
     ...options,
   });
 }
@@ -247,19 +248,29 @@ async function startEmbeddedPostgres(pgPaths, pgPassword) {
       logLine(`Port ${PG_PORT} occupé par un autre service — utilisation du port libre ${pgPort}.`);
     }
     setSplashStatus(`Démarrage du moteur PostgreSQL embarqué (port ${pgPort})…`);
-    await execQuiet(
+    const pgStartProc = spawn(
       pgPaths.pgCtl,
       [
         "-D",
         dataDir,
         "-l",
         logFile,
+        "-W",
         "-o",
         `-p ${pgPort} -h 127.0.0.1`,
         "start",
       ],
-      { env }
+      {
+        env,
+        windowsHide: true,
+        detached: true,
+        stdio: "ignore",
+      }
     );
+    pgStartProc.on("error", (err) => {
+      logLine(`[pg_ctl:error] ${err.message}`);
+    });
+    pgStartProc.unref();
     pgStartedByUs = true;
     await waitForPostgres(pgPaths, pgPort);
     logLine("PostgreSQL prêt sur 127.0.0.1:" + pgPort);
