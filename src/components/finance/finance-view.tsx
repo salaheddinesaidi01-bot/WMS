@@ -1,0 +1,557 @@
+"use client";
+
+import React, { useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { showErpToast } from "@/components/ui/erp-toast";
+import {
+  Plus,
+  Download,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  X,
+} from "lucide-react";
+import {
+  createFinanceEntry,
+  deleteFinanceEntry,
+} from "@/lib/actions/finance";
+import { downloadCsv } from "@/lib/csv";
+import { formatCurrency, formatDateTime } from "@/lib/utils";
+import type {
+  FinanceEntryDTO,
+  MonthlyFinanceSummary,
+} from "@/lib/queries/finance";
+
+interface FinanceViewProps {
+  entries: FinanceEntryDTO[];
+  monthlySummary: MonthlyFinanceSummary[];
+  currency: string;
+}
+
+const EXPENSE_CATEGORIES = [
+  "Publicité / Ads",
+  "Achat marchandise",
+  "Emballage",
+  "Frais livraison / retours",
+  "Loyer & Salaires",
+  "Autre",
+];
+
+const ACCOUNTS = ["Espèces", "CCP / BaridiMob", "Banque"];
+
+export function FinanceView({
+  entries,
+  monthlySummary,
+  currency,
+}: FinanceViewProps) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+
+  const now = new Date();
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
+  const [subTab, setSubTab] = useState<"journal" | "mensuel">("journal");
+  const [modalOpen, setModalOpen] = useState(false);
+
+  const [kind, setKind] = useState<"EXPENSE" | "CHARGE">("EXPENSE");
+  const [category, setCategory] = useState("Publicité / Ads");
+  const [account, setAccount] = useState("Espèces");
+  const [amount, setAmount] = useState("5000");
+  const [note, setNote] = useState("");
+  const [feedback, setFeedback] = useState<{
+    type: "ok" | "err";
+    msg: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (feedback) showErpToast(feedback.type, feedback.msg);
+  }, [feedback]);
+
+  const monthOptions = useMemo(() => {
+    const keys = new Set(monthlySummary.map((m) => m.monthKey));
+    keys.add(currentMonth);
+    return Array.from(keys).sort((a, b) => b.localeCompare(a));
+  }, [monthlySummary, currentMonth]);
+
+  const filteredEntries = useMemo(() => {
+    if (selectedMonth === "ALL") return entries;
+    return entries.filter((e) => e.monthKey === selectedMonth);
+  }, [entries, selectedMonth]);
+
+  const kpis = useMemo(() => {
+    const ventes = filteredEntries
+      .filter((e) => e.direction === "CREDIT")
+      .reduce((s, e) => s + e.amount, 0);
+    const cogs = filteredEntries
+      .filter((e) => e.direction === "CREDIT")
+      .reduce((s, e) => s + e.cogs, 0);
+    const depenses = filteredEntries
+      .filter((e) => e.direction === "DEBIT" && e.type !== "CHARGE")
+      .reduce((s, e) => s + e.amount, 0);
+    const charges = filteredEntries
+      .filter((e) => e.direction === "DEBIT" && e.type === "CHARGE")
+      .reduce((s, e) => s + e.amount, 0);
+    const beneficeReel = ventes - cogs - depenses - charges;
+    return { ventes, cogs, depenses, charges, beneficeReel };
+  }, [filteredEntries]);
+
+  function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await createFinanceEntry({
+        kind,
+        category,
+        account,
+        amount: Number(amount),
+        entryDate: new Date().toISOString(),
+        note,
+      });
+      if (!res.ok) {
+        setFeedback({ type: "err", msg: res.error ?? "Erreur." });
+        return;
+      }
+      setModalOpen(false);
+      setNote("");
+      setFeedback({
+        type: "ok",
+        msg: `${kind === "CHARGE" ? "Charge" : "Dépense"} enregistrée.`,
+      });
+      router.refresh();
+    });
+  }
+
+  function handleDelete(entry: FinanceEntryDTO) {
+    if (!window.confirm("Supprimer cette écriture financière ?")) return;
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await deleteFinanceEntry(entry.id);
+      if (!res.ok) {
+        setFeedback({ type: "err", msg: res.error ?? "Erreur." });
+        return;
+      }
+      setFeedback({ type: "ok", msg: "Écriture supprimée." });
+      router.refresh();
+    });
+  }
+
+  function handleExportCsv() {
+    downloadCsv(
+      `finance_${selectedMonth}.csv`,
+      ["Date", "Type", "Categorie", "Compte", "Reference", "Montant", "CoutAchat", "Note"],
+      filteredEntries.map((e) => [
+        formatDateTime(e.entryDate),
+        e.direction === "CREDIT" ? "Vente" : e.type === "CHARGE" ? "Charge" : "Dépense",
+        e.category,
+        e.account,
+        e.reference,
+        e.direction === "CREDIT" ? e.amount : -e.amount,
+        e.cogs,
+        e.note ?? "",
+      ])
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Gestion financière
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Ventes livrées, dépenses, charges et calcul du bénéfice réel mensuel.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground"
+          >
+            <option value="ALL">Tous les mois</option>
+            {monthOptions.map((mk) => (
+              <option key={mk} value={mk}>
+                {mk}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground hover:bg-muted"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Exporter CSV
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90"
+          >
+            <Plus className="h-4 w-4" />
+            Ajouter Dépense / Charge
+          </button>
+        </div>
+      </div>
+
+      {feedback && (
+        <div
+          className={`flex items-center justify-between rounded-lg border px-4 py-3 text-sm ${
+            feedback.type === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-800"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {feedback.type === "ok" ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            )}
+            <span>{feedback.msg}</span>
+          </div>
+          <button type="button" onClick={() => setFeedback(null)}>
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* 4 KPIs */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">Ventes</p>
+          <p className="mt-1.5 text-2xl font-bold tabular-nums text-foreground">
+            {formatCurrency(kpis.ventes, currency)}
+          </p>
+        </div>
+        <div className="rounded-xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">Dépenses</p>
+          <p className="mt-1.5 text-2xl font-bold tabular-nums text-rose-600">
+            {formatCurrency(kpis.depenses, currency)}
+          </p>
+        </div>
+        <div className="rounded-xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">Charges</p>
+          <p className="mt-1.5 text-2xl font-bold tabular-nums text-amber-600">
+            {formatCurrency(kpis.charges, currency)}
+          </p>
+        </div>
+        <div className="rounded-xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">
+            Bénéfice Réel Mensuel
+          </p>
+          <p
+            className={`mt-1.5 text-2xl font-bold tabular-nums ${
+              kpis.beneficeReel >= 0 ? "text-emerald-600" : "text-rose-600"
+            }`}
+          >
+            {formatCurrency(kpis.beneficeReel, currency)}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Coût d&apos;achat déduit : {formatCurrency(kpis.cogs, currency)}
+          </p>
+        </div>
+      </div>
+
+      {/* Sous-onglets */}
+      <div className="inline-flex gap-1 rounded-lg border border-border bg-card p-1 text-xs">
+        <button
+          type="button"
+          onClick={() => setSubTab("journal")}
+          className={`rounded-md px-3 py-1.5 font-medium ${
+            subTab === "journal"
+              ? "bg-primary text-primary-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Journal (Ventes, Dépenses &amp; Charges)
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab("mensuel")}
+          className={`rounded-md px-3 py-1.5 font-medium ${
+            subTab === "mensuel"
+              ? "bg-primary text-primary-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Récapitulatif Mensuel
+        </button>
+      </div>
+
+      {subTab === "journal" ? (
+        <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-border bg-muted/50 text-xs uppercase text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Date</th>
+                  <th className="px-4 py-3 font-semibold">Type</th>
+                  <th className="px-4 py-3 font-semibold">Catégorie</th>
+                  <th className="px-4 py-3 font-semibold">Compte</th>
+                  <th className="px-4 py-3 font-semibold">Référence</th>
+                  <th className="px-4 py-3 text-right font-semibold">Montant</th>
+                  <th className="px-4 py-3 font-semibold">Détail</th>
+                  <th className="px-4 py-3 text-right font-semibold">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredEntries.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
+                      Aucune écriture pour cette période.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredEntries.map((entry) => (
+                    <tr key={entry.id} className="hover:bg-muted/30">
+                      <td className="px-4 py-3 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                        {formatDateTime(entry.entryDate)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-medium ${
+                            entry.direction === "CREDIT"
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : entry.type === "CHARGE"
+                              ? "border-amber-200 bg-amber-50 text-amber-700"
+                              : "border-rose-200 bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          {entry.direction === "CREDIT"
+                            ? "Vente"
+                            : entry.type === "CHARGE"
+                            ? "Charge"
+                            : "Dépense"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-foreground">
+                        {entry.category}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-muted-foreground">
+                        {entry.account}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-foreground">
+                        {entry.reference || "—"}
+                      </td>
+                      <td
+                        className={`px-4 py-3 text-right font-bold tabular-nums ${
+                          entry.direction === "CREDIT"
+                            ? "text-emerald-600"
+                            : "text-rose-600"
+                        }`}
+                      >
+                        {entry.direction === "CREDIT" ? "+" : "-"}
+                        {formatCurrency(entry.amount, currency)}
+                      </td>
+                      <td className="px-4 py-3 max-w-xs truncate text-xs text-muted-foreground">
+                        {entry.note ?? "—"}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {!(entry.orderId && entry.type === "SALE") && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => handleDelete(entry)}
+                            className="rounded-md p-1.5 text-muted-foreground hover:text-rose-600"
+                            title="Supprimer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-border bg-muted/50 text-xs uppercase text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Mois</th>
+                  <th className="px-4 py-3 text-right font-semibold">Ventes</th>
+                  <th className="px-4 py-3 text-right font-semibold">Coût d&apos;achat</th>
+                  <th className="px-4 py-3 text-right font-semibold">Dépenses</th>
+                  <th className="px-4 py-3 text-right font-semibold">Charges</th>
+                  <th className="px-4 py-3 text-right font-semibold">Bénéfice Réel</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {monthlySummary.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
+                      Aucune donnée mensuelle enregistrée.
+                    </td>
+                  </tr>
+                ) : (
+                  monthlySummary.map((row) => (
+                    <tr key={row.monthKey} className="hover:bg-muted/30">
+                      <td className="px-4 py-3 font-semibold text-foreground">
+                        {row.label}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {formatCurrency(row.ventes, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
+                        -{formatCurrency(row.cogs, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-rose-600">
+                        -{formatCurrency(row.depenses, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-amber-600">
+                        -{formatCurrency(row.charges, currency)}
+                      </td>
+                      <td
+                        className={`px-4 py-3 text-right font-bold tabular-nums ${
+                          row.beneficeReel >= 0 ? "text-emerald-600" : "text-rose-600"
+                        }`}
+                      >
+                        {formatCurrency(row.beneficeReel, currency)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Ajouter Dépense / Charge */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <h2 className="text-base font-bold text-foreground">
+                Ajouter une dépense ou charge
+              </h2>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreate} className="space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Type
+                  </label>
+                  <select
+                    value={kind}
+                    onChange={(e) => setKind(e.target.value as "EXPENSE" | "CHARGE")}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  >
+                    <option value="EXPENSE">Dépense variable</option>
+                    <option value="CHARGE">Charge fixe</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Catégorie *
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    list="finance-categories-list"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    placeholder="Écrire une catégorie..."
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  />
+                  <datalist id="finance-categories-list">
+                    {Array.from(
+                      new Set([
+                        ...EXPENSE_CATEGORIES,
+                        ...entries
+                          .filter((e) => e.direction === "DEBIT")
+                          .map((e) => e.category),
+                      ])
+                    ).map((c) => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Montant ({currency})
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Compte
+                  </label>
+                  <select
+                    value={account}
+                    onChange={(e) => setAccount(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  >
+                    {ACCOUNTS.map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Description / Note
+                </label>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Ex: Campagne Facebook Ads décembre..."
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="rounded-lg border border-border px-4 py-2 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={isPending}
+                  className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  {isPending ? "Enregistrement..." : "Enregistrer"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

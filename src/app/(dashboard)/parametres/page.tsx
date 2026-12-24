@@ -1,38 +1,45 @@
-import type { Metadata } from "next";
+import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { getLocalNetworkInfo } from "@/lib/network";
 import { SettingsView } from "@/components/settings/settings-view";
-
-export const metadata: Metadata = {
-  title: "Paramètres",
-};
 
 export const dynamic = "force-dynamic";
 
-export default async function SettingsPage() {
-  const settings = await prisma.companySettings.findUnique({
-    where: { id: "default" },
+export default async function ParametresPage() {
+  const session = await requireSession();
+  const ws = await prisma.workspace.findUniqueOrThrow({
+    where: { id: session.workspaceId },
+    select: {
+      storeName: true,
+      phone: true,
+      email: true,
+      address: true,
+      rc: true,
+      nif: true,
+      nis: true,
+      ai: true,
+      logoDataUrl: true,
+      vatRate: true,
+      defaultShippingFee: true,
+      currency: true,
+    },
   });
-  const networkInfo = getLocalNetworkInfo();
 
   return (
     <SettingsView
-      settings={{
-        name: settings?.name ?? "Mon Entreprise SARL",
-        address: settings?.address ?? "",
-        phone: settings?.phone ?? "",
-        email: settings?.email ?? "",
-        logo: settings?.logo ?? null,
-        rc: settings?.rc ?? "",
-        nif: settings?.nif ?? "",
-        nis: settings?.nis ?? "",
-        ai: settings?.ai ?? "",
-        defaultCurrency: settings?.defaultCurrency ?? "DZD",
-        defaultVatRate: settings ? Number(settings.defaultVatRate) : 19,
-        blPrefix: settings?.blPrefix ?? "BL",
-        invoicePrefix: settings?.invoicePrefix ?? "FAC",
+      initial={{
+        storeName: ws.storeName,
+        phone: ws.phone,
+        email: ws.email,
+        address: ws.address,
+        rc: ws.rc,
+        nif: ws.nif,
+        nis: ws.nis,
+        ai: ws.ai,
+        logoDataUrl: ws.logoDataUrl,
+        vatRate: Number(ws.vatRate),
+        defaultShippingFee: Number(ws.defaultShippingFee),
+        currency: ws.currency,
       }}
-      networkInfo={networkInfo}
     />
   );
 }

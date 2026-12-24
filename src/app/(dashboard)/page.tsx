@@ -2,24 +2,22 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import {
   AlertTriangle,
-  ArrowLeftRight,
   ArrowRight,
   CheckCircle2,
-  FileText,
+  History,
   Package,
+  Plus,
+  ShoppingBag,
   TrendingUp,
   Wallet,
-  Wifi,
+  XCircle,
 } from "lucide-react";
-import { getLocalNetworkInfo } from "@/lib/network";
-import { getShellData } from "@/lib/queries/shell";
-import {
-  getDashboardStockData,
-  getProducts,
-  getSupplierOptions,
-} from "@/lib/queries/stock";
-import { getReceivablesSummary } from "@/lib/queries/documents";
+import { requireSession } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { getFinanceData } from "@/lib/queries/finance";
+import { getPersonnelData } from "@/lib/queries/personnel";
 import { PageHeader } from "@/components/layout/page-header";
+import { PendingSalesCard } from "@/components/dashboard/pending-sales-card";
 import {
   Card,
   CardContent,
@@ -27,6 +25,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -36,22 +35,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  formatMovementSignedQuantity,
-  MovementTypeBadge,
-  StockStatusBadge,
-} from "@/components/stock/stock-badges";
-import {
-  DocumentTypeBadge,
-  PaymentStatusBadge,
-} from "@/components/documents/document-badges";
-import { AlertRestockButton } from "@/components/dashboard/alert-restock-button";
-import {
-  formatCurrency,
-  formatDate,
-  formatDateTime,
-  formatQuantity,
-} from "@/lib/utils";
+import { formatCurrency, formatDateTime } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "Tableau de bord",
@@ -59,344 +43,377 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function DashboardPage() {
-  const [shell, stockData, allProducts, suppliers, receivables] =
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  NEW: "Nouvelle",
+  CALLBACK: "À rappeler",
+  CONFIRMED: "Confirmée",
+  CANCELLED: "Annulée",
+  PREPARED: "Préparée",
+  SHIPPED: "Expédiée",
+  DELIVERED: "Livrée",
+  RETURNED: "Retournée",
+};
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  ORDER_CREATED: "Nouvelle vente créée",
+  ORDER_IMPORTED_CSV: "Vente importée (CSV)",
+  ORDER_STATUS_CHANGED: "Statut vente modifié",
+  ORDER_DELETED: "Vente supprimée",
+  PURCHASE_CREATED: "Achat fournisseur enregistré",
+  PURCHASE_PAYMENT: "Règlement fournisseur",
+  PURCHASE_CANCELLED: "Achat fournisseur annulé",
+  FINANCE_ENTRY_CREATED: "Dépense / Charge ajoutée",
+  FINANCE_ENTRY_DELETED: "Écriture financière supprimée",
+  STOCK_MOVEMENT: "Mouvement de stock",
+};
+
+export default async function CodDashboardPage() {
+  const session = await requireSession();
+  const wsId = session.workspaceId;
+
+  const [workspace, orders, warehouseStocks, finance, auditLogs, personnel] =
     await Promise.all([
-      getShellData(),
-      getDashboardStockData(),
-      getProducts(),
-      getSupplierOptions(),
-      getReceivablesSummary(),
+      prisma.workspace.findUnique({
+        where: { id: wsId },
+        select: { name: true, storeName: true, currency: true },
+      }),
+      prisma.order.findMany({
+        where: { workspaceId: wsId },
+        orderBy: { createdAt: "desc" },
+        include: { items: { select: { id: true } } },
+      }),
+      prisma.warehouseStock.findMany({
+        where: { product: { workspaceId: wsId, isActive: true } },
+        include: {
+          product: {
+            select: {
+              id: true,
+              sku: true,
+              name: true,
+              alertLevel: true,
+              costPrice: true,
+            },
+          },
+        },
+      }),
+      getFinanceData(wsId),
+      prisma.auditLog.findMany({
+        where: { workspaceId: wsId },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        include: { user: { select: { name: true } } },
+      }),
+      getPersonnelData(wsId),
     ]);
 
-  const networkInfo = getLocalNetworkInfo();
+  const currency = workspace?.currency ?? "DZD";
+  const now = new Date();
+  const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const currentMonthStats = finance.monthlySummary.find(
+    (m) => m.monthKey === currentMonthKey
+  ) ?? {
+    ventes: 0,
+    cogs: 0,
+    depenses: 0,
+    charges: 0,
+    beneficeReel: 0,
+  };
 
-  const kpis = [
+  const validatedCount = orders.filter((o) =>
+    ["CONFIRMED", "PREPARED", "SHIPPED", "DELIVERED"].includes(o.status)
+  ).length;
+  const cancelledCount = orders.filter((o) => o.status === "CANCELLED").length;
+  const cancelRate =
+    orders.length > 0 ? Math.round((cancelledCount / orders.length) * 100) : 0;
+
+  // Agrégation stock par produit
+  const stockByProduct = new Map<
+    string,
     {
-      label: "Valeur du stock (achat)",
-      value: formatCurrency(stockData.stockValuePurchase, shell.currency),
-      hint: `Vente est. : ${formatCurrency(stockData.stockValueSale, shell.currency)}`,
-      icon: TrendingUp,
-      accent: "text-primary bg-primary/10",
-      href: "/produits",
-    },
-    {
-      label: "Créances clients (dettes)",
-      value: formatCurrency(receivables.totalDebt, shell.currency),
-      hint:
-        receivables.unpaidCount > 0
-          ? `${receivables.unpaidCount} document(s) à encaisser`
-          : "Aucun impayé en cours",
-      icon: Wallet,
-      accent:
-        receivables.totalDebt > 0
-          ? "text-red-700 bg-red-50"
-          : "text-emerald-700 bg-emerald-50",
-      href: "/clients",
-    },
-    {
-      label: "Alertes stock faible",
-      value: String(stockData.lowStockCount),
-      hint:
-        stockData.outOfStockCount > 0
-          ? `Dont ${stockData.outOfStockCount} en rupture`
-          : `${stockData.totalProducts} produit(s) référencé(s)`,
-      icon: AlertTriangle,
-      accent:
-        stockData.lowStockCount > 0
-          ? "text-amber-700 bg-amber-50"
-          : "text-emerald-700 bg-emerald-50",
-      href: "/produits?status=low",
-    },
-    {
-      label: "Mouvements (30 jours)",
-      value: String(stockData.movementsLast30Days),
-      hint: `CA validé : ${formatCurrency(receivables.totalRevenueValidated, shell.currency)}`,
-      icon: ArrowLeftRight,
-      accent: "text-blue-700 bg-blue-50",
-      href: "/mouvements",
-    },
-  ];
+      sku: string;
+      name: string;
+      alertLevel: number;
+      available: number;
+      value: number;
+    }
+  >();
+
+  let totalStockValue = 0;
+  let totalStockUnits = 0;
+  for (const ws of warehouseStocks) {
+    const avail = Math.max(0, ws.quantityAvailable);
+    const units = ws.quantityAvailable + ws.quantityReserved;
+    const val = units * Number(ws.product.costPrice);
+    totalStockValue += val;
+    totalStockUnits += units;
+    const prev = stockByProduct.get(ws.product.id);
+    if (prev) {
+      prev.available += avail;
+      prev.value += val;
+    } else {
+      stockByProduct.set(ws.product.id, {
+        sku: ws.product.sku,
+        name: ws.product.name,
+        alertLevel: ws.product.alertLevel,
+        available: avail,
+        value: val,
+      });
+    }
+  }
+
+  const lowStockProducts = Array.from(stockByProduct.values()).filter(
+    (p) => p.available <= p.alertLevel
+  );
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className="space-y-6">
       <PageHeader
         title="Tableau de bord"
-        description={`${shell.companyName} — Synthèse stock, facturation & créances`}
+        description={`${workspace?.storeName ?? "Mon entreprise"} — Ventes, valeur stockée et bénéfice réel mensuel.`}
         actions={
-          <>
-            <Button variant="outline" asChild>
-              <Link href="/documents/nouveau?type=BL">
-                <FileText className="h-4 w-4" />
-                Nouveau BL
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" size="sm">
+              <Link href="/finance">
+                <Wallet className="mr-1.5 h-3.5 w-3.5" />
+                Dépenses &amp; Finance
               </Link>
             </Button>
-            <Button asChild>
-              <Link href="/produits">
-                <Package className="h-4 w-4" />
-                Produits
+            <Button asChild size="sm">
+              <Link href="/commandes">
+                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                Nouvelle vente
               </Link>
             </Button>
-          </>
+          </div>
         }
       />
 
-      <div className="flex-1 space-y-6 p-6">
-        {/* KPIs */}
-        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {kpis.map((kpi) => {
-            const Icon = kpi.icon;
-            return (
-              <Link key={kpi.label} href={kpi.href} className="block group">
-                <Card className="h-full transition-colors group-hover:border-primary/40">
-                  <CardContent className="p-5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-1">
-                        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                          {kpi.label}
-                        </p>
-                        <p className="truncate text-xl font-semibold tabular-nums text-foreground">
-                          {kpi.value}
-                        </p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {kpi.hint}
-                        </p>
-                      </div>
-                      <div
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md ${kpi.accent}`}
-                      >
-                        <Icon className="h-4 w-4" />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </Link>
-            );
-          })}
-        </section>
-
-        {/* Alertes stock & Derniers mouvements */}
-        <section className="grid gap-6 xl:grid-cols-12">
-          <Card className="xl:col-span-5">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-              <div>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <AlertTriangle
-                    className={
-                      stockData.lowStockCount > 0
-                        ? "h-4 w-4 text-red-600"
-                        : "h-4 w-4 text-emerald-600"
-                    }
-                  />
-                  Alertes de stock
-                </CardTitle>
-                <CardDescription>
-                  Produits avec quantité ≤ seuil d&apos;alerte
-                </CardDescription>
-              </div>
-              {stockData.lowStockCount > 0 ? (
-                <Button variant="ghost" size="sm" asChild>
-                  <Link href="/produits?status=low">
-                    Voir tout
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
-                </Button>
-              ) : null}
-            </CardHeader>
-            <CardContent>
-              {stockData.alertProducts.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-md border border-dashed py-9 text-center">
-                  <CheckCircle2 className="mb-2 h-7 w-7 text-emerald-600" />
-                  <p className="text-sm font-medium text-foreground">
-                    Aucune alerte en cours
-                  </p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {stockData.totalProducts === 0
-                      ? "Ajoutez des produits pour activer la surveillance."
-                      : "Tous vos articles sont au-dessus de leur seuil."}
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {stockData.alertProducts.map((product) => (
-                    <div
-                      key={product.id}
-                      className="flex items-center justify-between gap-3 rounded-md border bg-muted/20 px-3 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {product.name}
-                          </span>
-                          <StockStatusBadge status={product.status} />
-                        </div>
-                        <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                          <span className="font-mono">{product.sku}</span> ·{" "}
-                          <span className="font-semibold text-foreground">
-                            {formatQuantity(product.quantity)}
-                          </span>{" "}
-                          / {formatQuantity(product.alertLevel)} {product.unit}
-                        </p>
-                      </div>
-                      <AlertRestockButton
-                        product={product}
-                        allProducts={allProducts}
-                        suppliers={suppliers}
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="xl:col-span-7">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-              <div>
-                <CardTitle className="text-base">
-                  Derniers mouvements de stock
-                </CardTitle>
-                <CardDescription>
-                  Les 8 dernières opérations enregistrées
-                </CardDescription>
-              </div>
-              <Button variant="ghost" size="sm" asChild>
-                <Link href="/mouvements">
-                  Historique
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </Button>
-            </CardHeader>
-            <CardContent className="p-0">
-              {stockData.recentMovements.length === 0 ? (
-                <div className="mx-5 mb-5 flex flex-col items-center justify-center rounded-md border border-dashed py-9 text-center">
-                  <ArrowLeftRight className="mb-2 h-7 w-7 text-muted-foreground" />
-                  <p className="text-sm font-medium text-foreground">
-                    Aucun mouvement récent
-                  </p>
-                </div>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Date</TableHead>
-                      <TableHead>Type</TableHead>
-                      <TableHead>Produit</TableHead>
-                      <TableHead className="text-right">Variation</TableHead>
-                      <TableHead className="text-right">Stock</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {stockData.recentMovements.map((m) => {
-                      const qty = formatMovementSignedQuantity(
-                        m.type,
-                        m.quantity,
-                        m.product.unit
-                      );
-                      return (
-                        <TableRow key={m.id}>
-                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                            {formatDateTime(m.createdAt)}
-                          </TableCell>
-                          <TableCell>
-                            <MovementTypeBadge type={m.type} />
-                          </TableCell>
-                          <TableCell className="max-w-[180px]">
-                            <div className="truncate font-medium text-foreground">
-                              {m.product.name}
-                            </div>
-                            <div className="font-mono text-[11px] text-muted-foreground">
-                              {m.product.sku}
-                            </div>
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap text-right">
-                            <span className={qty.className}>{qty.label}</span>
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap text-right font-medium tabular-nums">
-                            {m.newQuantity !== null
-                              ? `${formatQuantity(m.newQuantity)} ${m.product.unit}`
-                              : "—"}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
-        </section>
-
-        {/* Créances clients en cours */}
+      {/* 6 KPIs : Finance Mensuelle + Ventes Validées/Annulées + Valeur stockée */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground">
+              Ventes du mois
+            </CardTitle>
+            <ShoppingBag className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold tabular-nums">
+              {formatCurrency(currentMonthStats.ventes, currency)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Coût d&apos;achat déduit :{" "}
+              {formatCurrency(currentMonthStats.cogs, currency)}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground">
+              Dépenses &amp; Charges du mois
+            </CardTitle>
+            <Wallet className="h-4 w-4 text-rose-600" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold tabular-nums text-rose-600">
+              {formatCurrency(
+                currentMonthStats.depenses + currentMonthStats.charges,
+                currency
+              )}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Dépenses + charges fixes ({currentMonthKey})
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground">
+              Bénéfice Réel Mensuel
+            </CardTitle>
+            <TrendingUp className="h-4 w-4 text-emerald-600" />
+          </CardHeader>
+          <CardContent>
+            <div
+              className={`text-2xl font-bold tabular-nums ${
+                currentMonthStats.beneficeReel >= 0
+                  ? "text-emerald-600"
+                  : "text-rose-600"
+              }`}
+            >
+              {formatCurrency(currentMonthStats.beneficeReel, currency)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Ventes − Coût d&apos;achat − Dépenses − Charges
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground">
+              Ventes validées
+            </CardTitle>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold tabular-nums text-emerald-600">
+              {validatedCount}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Confirmées &amp; livrées sur {orders.length}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground">
+              Ventes annulées
+            </CardTitle>
+            <XCircle className="h-4 w-4 text-rose-600" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold tabular-nums text-rose-600">
+              {cancelledCount}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Taux d&apos;annulation : {cancelRate}%
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground">
+              Valeur stockée
+            </CardTitle>
+            <Package className="h-4 w-4 text-primary" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold tabular-nums">
+              {formatCurrency(totalStockValue, currency)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {totalStockUnits} unité(s) en stock · {stockByProduct.size} produit(s)
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Ventes en attente de confirmation */}
+      <PendingSalesCard
+        orders={orders
+          .filter((o) => o.status === "NEW" || o.status === "CALLBACK")
+          .map((o) => ({
+            id: o.id,
+            orderNumber: o.orderNumber,
+            customerName: o.customerName,
+            customerPhone: o.customerPhone,
+            wilayaLabel: `${o.wilayaCode} - ${o.wilayaName}`,
+            totalCOD: Number(o.totalCOD),
+            itemsCount: o.items.length,
+            createdAt: o.createdAt.toISOString(),
+          }))}
+        currency={currency}
+      />
+
+      {personnel.dueSummary.dueCount > 0 && (
+        <Card className="border-amber-300 bg-amber-50/60">
+          <CardContent className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <Wallet className="h-5 w-5 text-amber-700" />
+              <div>
+                <p className="text-sm font-semibold text-amber-950">
+                  Paies à régler aujourd&apos;hui ({personnel.dueSummary.dueCount} employé
+                  {personnel.dueSummary.dueCount > 1 ? "s" : ""}) :{" "}
+                  <span className="font-mono">
+                    {formatCurrency(personnel.dueSummary.totalDueNow, currency)}
+                  </span>
+                </p>
+                <p className="text-xs text-amber-800">
+                  Salaires arrivés à échéance (avances déduites) en attente de validation.
+                </p>
+              </div>
+            </div>
+            <Button asChild size="sm" className="bg-amber-600 text-white hover:bg-amber-700">
+              <Link href="/personnel">
+                Valider les paies
+                <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Dernières ventes + Alertes seuils de stock */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader className="flex flex-row items-center justify-between">
             <div>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Wallet className="h-4 w-4 text-red-600" />
-                Créances en attente de règlement
-              </CardTitle>
+              <CardTitle className="text-base">Dernières ventes</CardTitle>
               <CardDescription>
-                Documents validés non soldés (hors BL déjà convertis en facture)
+                Activité récente des ventes clients
               </CardDescription>
             </div>
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/documents">
-                Voir tous les documents
-                <ArrowRight className="h-3.5 w-3.5" />
+            <Button asChild variant="ghost" size="sm">
+              <Link href="/commandes">
+                Tout voir
+                <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
               </Link>
             </Button>
           </CardHeader>
-          <CardContent className="p-0">
-            {receivables.unpaidDocuments.length === 0 ? (
-              <div className="px-6 py-8 text-center text-sm text-muted-foreground">
-                Toutes les factures et bons de livraison validés sont soldés.
-              </div>
+          <CardContent>
+            {orders.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                Aucune vente enregistrée pour le moment.
+              </p>
             ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Numéro</TableHead>
-                    <TableHead>Type</TableHead>
+                    <TableHead>N°</TableHead>
                     <TableHead>Client</TableHead>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Paiement</TableHead>
-                    <TableHead className="text-right">Total TTC</TableHead>
-                    <TableHead className="text-right">Reste à payer</TableHead>
+                    <TableHead>Wilaya</TableHead>
+                    <TableHead className="text-right">Total</TableHead>
+                    <TableHead>Statut</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {receivables.unpaidDocuments.map((doc) => (
-                    <TableRow key={doc.id}>
+                  {orders.slice(0, 6).map((o) => (
+                    <TableRow key={o.id}>
+                      <TableCell className="font-mono text-xs font-medium">
+                        <div>{o.orderNumber}</div>
+                        <div className="font-sans text-[11px] font-normal text-muted-foreground tabular-nums">
+                          {formatDateTime(o.createdAt)}
+                        </div>
+                      </TableCell>
                       <TableCell>
-                        <Link
-                          href={`/documents/${doc.id}`}
-                          className="font-mono text-xs font-semibold text-primary hover:underline"
+                        <div className="font-medium">{o.customerName}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {o.items.length} article(s)
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {o.wilayaCode} - {o.wilayaName}
+                      </TableCell>
+                      <TableCell className="text-right font-semibold tabular-nums">
+                        {formatCurrency(Number(o.totalCOD), currency)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            o.status === "DELIVERED" || o.status === "CONFIRMED"
+                              ? "success"
+                              : o.status === "CANCELLED"
+                              ? "destructive"
+                              : "secondary"
+                          }
                         >
-                          {doc.number}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <DocumentTypeBadge type={doc.type} />
-                      </TableCell>
-                      <TableCell>
-                        <Link
-                          href={`/clients/${doc.clientId}`}
-                          className="font-medium hover:text-primary hover:underline"
-                        >
-                          {doc.clientName}
-                        </Link>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                        {formatDate(doc.date)}
-                      </TableCell>
-                      <TableCell>
-                        <PaymentStatusBadge status={doc.paymentStatus} />
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-right tabular-nums text-muted-foreground">
-                        {formatCurrency(doc.totalTTC, shell.currency)}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums text-red-700">
-                        {formatCurrency(doc.remainingAmount, shell.currency)}
+                          {ORDER_STATUS_LABELS[o.status] ?? o.status}
+                        </Badge>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -406,25 +423,104 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Bandeau réseau local */}
-        <Card className="bg-muted/30">
-          <CardContent className="flex flex-col gap-2 px-5 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <Wifi className="h-4 w-4 text-emerald-600" />
-              <span>
-                Serveur réseau local (LAN) :{" "}
-                <strong className="font-mono text-foreground">
-                  {networkInfo.url}
-                </strong>
-              </span>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="text-base">Alertes seuils de stock</CardTitle>
+              <CardDescription>
+                Produits sous ou au niveau du seuil
+              </CardDescription>
             </div>
-            <span className="text-muted-foreground">
-              Phase 3 active · Paramètres, sauvegarde &amp; .exe Electron en
-              Phase 4
-            </span>
+            <Button asChild variant="ghost" size="sm">
+              <Link href="/stock">Gérer</Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {lowStockProducts.length === 0 ? (
+              <p className="py-6 text-center text-xs text-muted-foreground">
+                Tous les produits sont au-dessus de leur seuil d&apos;alerte.
+              </p>
+            ) : (
+              lowStockProducts.map((p) => (
+                <div
+                  key={p.sku}
+                  className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs"
+                >
+                  <div className="min-w-0 pr-2">
+                    <div className="truncate font-semibold text-rose-900">
+                      {p.name}
+                    </div>
+                    <div className="text-rose-700">
+                      {p.sku} · Seuil {p.alertLevel}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0 font-bold tabular-nums text-rose-700">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    {p.available} dispo
+                  </div>
+                </div>
+              ))
+            )}
           </CardContent>
         </Card>
       </div>
+
+      {/* Journal des opérations */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <History className="h-4 w-4 text-muted-foreground" />
+              Journal des opérations
+            </CardTitle>
+            <CardDescription>
+              Traçabilité horodatée des dernières actions sur les ventes, le stock et la finance
+            </CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {auditLogs.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-foreground">
+              Aucune opération enregistrée pour le moment.
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Date &amp; Heure</TableHead>
+                  <TableHead>Opération</TableHead>
+                  <TableHead>Module</TableHead>
+                  <TableHead>Utilisateur</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {auditLogs.map((log) => (
+                  <TableRow key={log.id}>
+                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                      {formatDateTime(log.createdAt)}
+                    </TableCell>
+                    <TableCell className="text-sm font-medium">
+                      {AUDIT_ACTION_LABELS[log.action] ?? log.action}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {log.entityType === "Order"
+                        ? "Ventes"
+                        : log.entityType === "Purchase"
+                        ? "Achats"
+                        : log.entityType === "CodLedgerEntry"
+                        ? "Finance"
+                        : log.entityType}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {log.user?.name ?? "Système"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

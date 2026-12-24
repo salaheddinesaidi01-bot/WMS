@@ -1,621 +1,328 @@
 "use client";
 
-import * as React from "react";
+import React, { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import {
-  AlertCircle,
-  Building2,
-  CheckCircle2,
-  DatabaseBackup,
-  Download,
-  ImagePlus,
-  KeyRound,
-  Loader2,
-  Save,
-  Trash2,
-  Wifi,
-} from "lucide-react";
-import { PageHeader } from "@/components/layout/page-header";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  changeAdminPassword,
-  updateCompanySettings,
-} from "@/lib/actions/settings";
-import type { LocalNetworkInfo } from "@/lib/network";
-
-export interface CompanySettingsDTO {
-  name: string;
-  address: string;
-  phone: string;
-  email: string;
-  logo: string | null;
-  rc: string;
-  nif: string;
-  nis: string;
-  ai: string;
-  defaultCurrency: string;
-  defaultVatRate: number;
-  blPrefix: string;
-  invoicePrefix: string;
-}
+import { CheckCircle2, AlertCircle, Save, Upload, Trash2 } from "lucide-react";
+import { updateWorkspaceSettings } from "@/lib/actions/settings";
+import { ThemeSwitcher } from "@/components/layout/theme-switcher";
+import { showErpToast } from "@/components/ui/erp-toast";
 
 interface SettingsViewProps {
-  settings: CompanySettingsDTO;
-  networkInfo: LocalNetworkInfo;
+  initial: {
+    storeName: string;
+    phone: string;
+    email: string;
+    address: string;
+    rc: string;
+    nif: string;
+    nis: string;
+    ai: string;
+    logoDataUrl: string;
+    vatRate: number;
+    defaultShippingFee: number;
+    currency: string;
+  };
 }
 
-export function SettingsView({ settings, networkInfo }: SettingsViewProps) {
+export function SettingsView({ initial }: SettingsViewProps) {
   const router = useRouter();
+  const [isPending, startTransition] = useTransition();
 
-  // Profil entreprise
-  const [name, setName] = React.useState(settings.name);
-  const [address, setAddress] = React.useState(settings.address);
-  const [phone, setPhone] = React.useState(settings.phone);
-  const [email, setEmail] = React.useState(settings.email);
-  const [logo, setLogo] = React.useState<string | null>(settings.logo);
-  const [rc, setRc] = React.useState(settings.rc);
-  const [nif, setNif] = React.useState(settings.nif);
-  const [nis, setNis] = React.useState(settings.nis);
-  const [ai, setAi] = React.useState(settings.ai);
-  const [defaultCurrency, setDefaultCurrency] = React.useState(
-    settings.defaultCurrency
-  );
-  const [defaultVatRate, setDefaultVatRate] = React.useState(
-    String(settings.defaultVatRate)
-  );
-  const [blPrefix, setBlPrefix] = React.useState(settings.blPrefix);
-  const [invoicePrefix, setInvoicePrefix] = React.useState(
-    settings.invoicePrefix
-  );
-  const [companyBusy, setCompanyBusy] = React.useState(false);
-  const [companyFeedback, setCompanyFeedback] = React.useState<{
-    kind: "error" | "success";
-    text: string;
+  const [storeName, setStoreName] = useState(initial.storeName);
+  const [phone, setPhone] = useState(initial.phone);
+  const [email, setEmail] = useState(initial.email);
+  const [address, setAddress] = useState(initial.address);
+  const [rc, setRc] = useState(initial.rc);
+  const [nif, setNif] = useState(initial.nif);
+  const [nis, setNis] = useState(initial.nis);
+  const [ai, setAi] = useState(initial.ai);
+  const [logoDataUrl, setLogoDataUrl] = useState(initial.logoDataUrl);
+  const [vatRate, setVatRate] = useState(String(initial.vatRate));
+  const [feedback, setFeedback] = useState<{
+    type: "ok" | "err";
+    msg: string;
   } | null>(null);
 
-  // Mot de passe admin
-  const [currentPassword, setCurrentPassword] = React.useState("");
-  const [newPassword, setNewPassword] = React.useState("");
-  const [confirmPassword, setConfirmPassword] = React.useState("");
-  const [passwordBusy, setPasswordBusy] = React.useState(false);
-  const [passwordFeedback, setPasswordFeedback] = React.useState<{
-    kind: "error" | "success";
-    text: string;
-  } | null>(null);
+  useEffect(() => {
+    if (feedback) showErpToast(feedback.type, feedback.msg);
+  }, [feedback]);
 
-  // Sauvegarde
-  const [backupBusy, setBackupBusy] = React.useState<"sql" | "json" | null>(
-    null
-  );
-  const [backupFeedback, setBackupFeedback] = React.useState<{
-    kind: "error" | "success";
-    text: string;
-  } | null>(null);
-
-  function handleLogoUpload(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+  function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
     if (!file) return;
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      setCompanyFeedback({
-        kind: "error",
-        text: "Formats acceptés : PNG, JPEG ou WEBP.",
-      });
-      return;
-    }
-    if (file.size > 1_000_000) {
-      setCompanyFeedback({
-        kind: "error",
-        text: "Le logo ne doit pas dépasser 1 Mo.",
-      });
+    if (file.size > 1024 * 1024) {
+      setFeedback({ type: "err", msg: "Le logo ne doit pas dépasser 1 Mo." });
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {
-        setLogo(reader.result);
-        setCompanyFeedback(null);
+        setLogoDataUrl(reader.result);
       }
     };
     reader.readAsDataURL(file);
   }
 
-  async function handleSaveCompany(e: React.FormEvent<HTMLFormElement>) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setCompanyFeedback(null);
-    setCompanyBusy(true);
-    try {
-      const res = await updateCompanySettings({
-        name,
-        address,
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await updateWorkspaceSettings({
+        storeName,
         phone,
         email,
-        logo,
+        address,
         rc,
         nif,
         nis,
         ai,
-        defaultCurrency,
-        defaultVatRate: Number(defaultVatRate),
-        blPrefix,
-        invoicePrefix,
+        logoDataUrl,
+        vatRate: Number(vatRate),
+        defaultShippingFee: 0,
       });
       if (!res.ok) {
-        setCompanyFeedback({ kind: "error", text: res.error });
+        setFeedback({ type: "err", msg: res.error ?? "Erreur." });
         return;
       }
-      setCompanyFeedback({
-        kind: "success",
-        text: res.message ?? "Paramètres enregistrés.",
-      });
+      setFeedback({ type: "ok", msg: "Paramètres enregistrés avec succès." });
       router.refresh();
-    } finally {
-      setCompanyBusy(false);
-    }
-  }
-
-  async function handleChangePassword(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setPasswordFeedback(null);
-    setPasswordBusy(true);
-    try {
-      const res = await changeAdminPassword({
-        currentPassword,
-        newPassword,
-        confirmPassword,
-      });
-      if (!res.ok) {
-        setPasswordFeedback({ kind: "error", text: res.error });
-        return;
-      }
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-      setPasswordFeedback({
-        kind: "success",
-        text: res.message ?? "Mot de passe mis à jour.",
-      });
-    } finally {
-      setPasswordBusy(false);
-    }
-  }
-
-  async function handleBackup(format: "sql" | "json") {
-    setBackupFeedback(null);
-    setBackupBusy(format);
-    try {
-      const response = await fetch(`/api/backup?format=${format}`);
-      if (!response.ok) {
-        const data = (await response.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        setBackupFeedback({
-          kind: "error",
-          text: data.error ?? "Impossible de télécharger la sauvegarde.",
-        });
-        return;
-      }
-      const blob = await response.blob();
-      const disposition = response.headers.get("Content-Disposition") ?? "";
-      const match = disposition.match(/filename="([^"]+)"/);
-      const filename =
-        match?.[1] ?? `wms-backup.${format === "sql" ? "sql" : "json"}`;
-
-      const objectUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objectUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(objectUrl);
-
-      setBackupFeedback({
-        kind: "success",
-        text: `Sauvegarde téléchargée : ${filename}`,
-      });
-    } catch {
-      setBackupFeedback({
-        kind: "error",
-        text: "Erreur réseau lors de la sauvegarde.",
-      });
-    } finally {
-      setBackupBusy(null);
-    }
+    });
   }
 
   return (
-    <div className="flex min-h-full flex-col">
-      <PageHeader
-        title="Paramètres & Sauvegarde"
-        description="Profil entreprise, fiscalité, numérotation des documents, sécurité et export de la base."
-      />
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          Paramètres
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Apparence de l&apos;ERP, logo pour les BL/Factures et champs fiscaux de l&apos;entreprise.
+        </p>
+      </div>
 
-      <div className="flex-1 space-y-6 p-6">
-        {/* Entreprise & Fiscalité */}
-        <form onSubmit={handleSaveCompany}>
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Building2 className="h-4 w-4 text-primary" />
-                Profil de l&apos;entreprise
-              </CardTitle>
-              <CardDescription>
-                Ces informations apparaissent automatiquement sur l&apos;en-tête
-                de vos Bons de Livraison et Factures PDF.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              {companyFeedback ? (
-                <Alert
-                  variant={
-                    companyFeedback.kind === "error" ? "destructive" : "success"
-                  }
-                >
-                  {companyFeedback.kind === "error" ? (
-                    <AlertCircle className="h-4 w-4" />
-                  ) : (
-                    <CheckCircle2 className="h-4 w-4" />
-                  )}
-                  <AlertDescription>{companyFeedback.text}</AlertDescription>
-                </Alert>
-              ) : null}
+      {feedback && (
+        <div
+          className={`flex items-center gap-2 rounded-lg border px-4 py-3 text-sm ${
+            feedback.type === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-800"
+          }`}
+        >
+          {feedback.type === "ok" ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          ) : (
+            <AlertCircle className="h-4 w-4 shrink-0" />
+          )}
+          <span>{feedback.msg}</span>
+        </div>
+      )}
 
-              {/* Logo */}
-              <div className="flex flex-col gap-3 rounded-md border bg-muted/20 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-4">
-                  <div className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded border bg-white p-1">
-                    {logo ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={logo}
-                        alt="Logo entreprise"
-                        className="max-h-full max-w-full object-contain"
-                      />
-                    ) : (
-                      <span className="text-[11px] text-muted-foreground">
-                        Aucun logo
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium">Logo entreprise</p>
-                    <p className="text-xs text-muted-foreground">
-                      PNG, JPG ou WEBP (1 Mo max). Inclus dans les PDF.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Label
-                    htmlFor="logo-upload"
-                    className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-input bg-background px-3 text-xs font-medium shadow-sm hover:bg-accent"
-                  >
-                    <ImagePlus className="h-4 w-4" />
-                    Importer un logo
-                  </Label>
-                  <input
-                    id="logo-upload"
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handleLogoUpload}
-                    className="sr-only"
-                  />
-                  {logo ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="text-destructive hover:bg-red-50"
-                      onClick={() => setLogo(null)}
-                      title="Retirer le logo"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label htmlFor="comp-name">Raison sociale *</Label>
-                  <Input
-                    id="comp-name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="comp-phone">Téléphone</Label>
-                  <Input
-                    id="comp-phone"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="comp-email">Email</Label>
-                  <Input
-                    id="comp-email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label htmlFor="comp-address">Adresse</Label>
-                  <Textarea
-                    id="comp-address"
-                    rows={2}
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-4 border-t pt-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="comp-rc">RC</Label>
-                  <Input
-                    id="comp-rc"
-                    value={rc}
-                    onChange={(e) => setRc(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="comp-nif">NIF</Label>
-                  <Input
-                    id="comp-nif"
-                    value={nif}
-                    onChange={(e) => setNif(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="comp-nis">NIS</Label>
-                  <Input
-                    id="comp-nis"
-                    value={nis}
-                    onChange={(e) => setNis(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="comp-ai">AI</Label>
-                  <Input
-                    id="comp-ai"
-                    value={ai}
-                    onChange={(e) => setAi(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-4 border-t pt-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="comp-currency">Devise par défaut</Label>
-                  <Input
-                    id="comp-currency"
-                    value={defaultCurrency}
-                    onChange={(e) => setDefaultCurrency(e.target.value)}
-                    className="uppercase"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="comp-vat">TVA par défaut (%)</Label>
-                  <Input
-                    id="comp-vat"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="100"
-                    value={defaultVatRate}
-                    onChange={(e) => setDefaultVatRate(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="comp-bl-prefix">Préfixe BL</Label>
-                  <Input
-                    id="comp-bl-prefix"
-                    value={blPrefix}
-                    onChange={(e) => setBlPrefix(e.target.value)}
-                    className="uppercase"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="comp-inv-prefix">Préfixe Facture</Label>
-                  <Input
-                    id="comp-inv-prefix"
-                    value={invoicePrefix}
-                    onChange={(e) => setInvoicePrefix(e.target.value)}
-                    className="uppercase"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end pt-1">
-                <Button type="submit" disabled={companyBusy}>
-                  {companyBusy ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Save className="h-4 w-4" />
-                  )}
-                  Enregistrer les paramètres
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </form>
-
-        <div className="grid gap-6 lg:grid-cols-2">
-          {/* Changement mot de passe */}
-          <form onSubmit={handleChangePassword}>
-            <Card className="h-full">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <KeyRound className="h-4 w-4 text-primary" />
-                  Sécurité — Mot de passe admin
-                </CardTitle>
-                <CardDescription>
-                  Pensez à remplacer le mot de passe initial (admin123) avant la
-                  mise en production.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {passwordFeedback ? (
-                  <Alert
-                    variant={
-                      passwordFeedback.kind === "error"
-                        ? "destructive"
-                        : "success"
-                    }
-                  >
-                    <AlertDescription>{passwordFeedback.text}</AlertDescription>
-                  </Alert>
-                ) : null}
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="pwd-current">Mot de passe actuel</Label>
-                  <Input
-                    id="pwd-current"
-                    type="password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="pwd-new">Nouveau mot de passe</Label>
-                  <Input
-                    id="pwd-new"
-                    type="password"
-                    minLength={6}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="pwd-confirm">Confirmer le nouveau</Label>
-                  <Input
-                    id="pwd-confirm"
-                    type="password"
-                    minLength={6}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    required
-                  />
-                </div>
-
-                <Button type="submit" disabled={passwordBusy}>
-                  {passwordBusy ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <KeyRound className="h-4 w-4" />
-                  )}
-                  Mettre à jour le mot de passe
-                </Button>
-              </CardContent>
-            </Card>
-          </form>
-
-          {/* Sauvegarde & Réseau */}
-          <div className="space-y-6">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <DatabaseBackup className="h-4 w-4 text-primary" />
-                  Sauvegarde de la base PostgreSQL
-                </CardTitle>
-                <CardDescription>
-                  Téléchargez régulièrement une copie de vos données (disque
-                  externe ou clé USB).
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {backupFeedback ? (
-                  <Alert
-                    variant={
-                      backupFeedback.kind === "error"
-                        ? "destructive"
-                        : "success"
-                    }
-                  >
-                    <AlertDescription>{backupFeedback.text}</AlertDescription>
-                  </Alert>
-                ) : null}
-
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    disabled={backupBusy !== null}
-                    onClick={() => handleBackup("sql")}
-                  >
-                    {backupBusy === "sql" ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Download className="h-4 w-4" />
-                    )}
-                    Sauvegarde SQL (pg_dump)
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={backupBusy !== null}
-                    onClick={() => handleBackup("json")}
-                  >
-                    {backupBusy === "json" ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Download className="h-4 w-4" />
-                    )}
-                    Export JSON complet
-                  </Button>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  L&apos;export SQL utilise <code className="font-mono">pg_dump</code>{" "}
-                  (embarqué automatiquement dans l&apos;installateur Windows
-                  Electron). L&apos;export JSON fonctionne partout sans
-                  dépendance externe.
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Wifi className="h-4 w-4 text-emerald-600" />
-                  Accès réseau local (LAN)
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-1.5 text-sm">
-                <div className="flex items-center justify-between rounded-md border bg-muted/40 px-3 py-2">
-                  <span className="text-muted-foreground">URL serveur</span>
-                  <span className="font-mono font-semibold">
-                    {networkInfo.url}
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Ouvrez le port TCP <strong>{networkInfo.port}</strong> en
-                  entrée dans le pare-feu Windows (réseau privé) pour autoriser
-                  les autres PC du bureau.
-                </p>
-              </CardContent>
-            </Card>
+      {/* Sélecteur de thème de l'ERP */}
+      <div className="max-w-3xl rounded-xl border border-border bg-card p-6 space-y-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">
+              Thème de l&apos;ERP
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Choisissez la palette visuelle de votre interface (Émeraude, Classique ou Ardoise).
+            </p>
           </div>
+          <ThemeSwitcher />
         </div>
       </div>
+
+      <form
+        onSubmit={handleSubmit}
+        className="max-w-3xl rounded-xl border border-border bg-card p-6 space-y-6"
+      >
+        {/* Logo entreprise pour BL & Facture */}
+        <div>
+          <h2 className="text-sm font-semibold text-foreground mb-3">
+            Logo de l&apos;entreprise (BL &amp; Factures)
+          </h2>
+          <div className="flex flex-wrap items-center gap-4">
+            {logoDataUrl ? (
+              <div className="flex items-center gap-3 rounded-lg border border-border bg-background p-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={logoDataUrl}
+                  alt="Logo entreprise"
+                  className="h-14 w-auto max-w-[160px] object-contain"
+                />
+                <button
+                  type="button"
+                  onClick={() => setLogoDataUrl("")}
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-rose-600 hover:bg-rose-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Supprimer
+                </button>
+              </div>
+            ) : (
+              <div className="flex h-16 w-40 items-center justify-center rounded-lg border border-dashed border-border text-xs text-muted-foreground">
+                Aucun logo
+              </div>
+            )}
+
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground hover:bg-muted">
+              <Upload className="h-3.5 w-3.5" />
+              Importer un logo (PNG, JPG)
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleLogoUpload}
+                className="hidden"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="border-t border-border pt-5">
+          <h2 className="text-sm font-semibold text-foreground mb-3">
+            Identité de l&apos;entreprise
+          </h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                Nom de l&apos;entreprise *
+              </label>
+              <input
+                required
+                type="text"
+                value={storeName}
+                onChange={(e) => setStoreName(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                Téléphone
+              </label>
+              <input
+                type="text"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                Email
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                Adresse
+              </label>
+              <input
+                type="text"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="border-t border-border pt-5">
+          <h2 className="text-sm font-semibold text-foreground mb-3">
+            Champs fiscaux &amp; Facturation
+          </h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                RC
+              </label>
+              <input
+                type="text"
+                value={rc}
+                onChange={(e) => setRc(e.target.value)}
+                placeholder="16/00-..."
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                NIF
+              </label>
+              <input
+                type="text"
+                value={nif}
+                onChange={(e) => setNif(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                NIS
+              </label>
+              <input
+                type="text"
+                value={nis}
+                onChange={(e) => setNis(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                AI
+              </label>
+              <input
+                type="text"
+                value={ai}
+                onChange={(e) => setAi(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+              />
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                TVA par défaut (%)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                value={vatRate}
+                onChange={(e) => setVatRate(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                Devise
+              </label>
+              <input
+                type="text"
+                disabled
+                value={initial.currency}
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex justify-end border-t border-border pt-4">
+          <button
+            type="submit"
+            disabled={isPending}
+            className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          >
+            <Save className="h-4 w-4" />
+            {isPending ? "Enregistrement..." : "Enregistrer les paramètres"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

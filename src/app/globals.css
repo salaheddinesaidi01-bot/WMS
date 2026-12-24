@@ -3,40 +3,113 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
-    --background: 210 25% 98%;
+  /* Thème par défaut : Émeraude sobre (Clair) */
+  :root,
+  .theme-light {
+    --background: 220 14% 97%;
+    --foreground: 240 10% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 10%;
+    --primary: 175 77% 26%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 14% 94%;
+    --secondary-foreground: 240 10% 15%;
+    --muted: 220 14% 95%;
+    --muted-foreground: 215 16% 45%;
+    --accent: 166 76% 97%;
+    --accent-foreground: 175 77% 26%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 62% 32%;
+    --success-foreground: 0 0% 100%;
+    --warning: 32 95% 44%;
+    --warning-foreground: 0 0% 100%;
+    --border: 220 13% 90%;
+    --input: 220 13% 88%;
+    --ring: 175 77% 26%;
+    --radius: 0.6rem;
+
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 240 6% 35%;
+    --sidebar-primary: 175 77% 26%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 166 76% 96%;
+    --sidebar-accent-foreground: 175 77% 26%;
+    --sidebar-border: 220 13% 90%;
+  }
+
+  /* Thème Classique (Sidebar Ardoise + Fond clair + Bleu entreprise) */
+  .theme-blue {
+    --background: 216 20% 96%;
     --foreground: 222 47% 11%;
     --card: 0 0% 100%;
     --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
-    --primary: 221 72% 40%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 25% 94%;
+    --primary: 224 76% 48%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 25% 93%;
     --secondary-foreground: 222 47% 15%;
-    --muted: 210 24% 94%;
-    --muted-foreground: 215 16% 45%;
+    --muted: 214 25% 94%;
+    --muted-foreground: 215 16% 44%;
     --accent: 214 32% 93%;
     --accent-foreground: 222 47% 11%;
     --destructive: 0 72% 51%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive-foreground: 0 0% 100%;
     --success: 152 62% 32%;
     --success-foreground: 0 0% 100%;
     --warning: 32 95% 44%;
     --warning-foreground: 0 0% 100%;
-    --border: 214 25% 88%;
-    --input: 214 25% 86%;
-    --ring: 221 72% 40%;
-    --radius: 0.5rem;
+    --border: 216 18% 88%;
+    --input: 216 18% 86%;
+    --ring: 224 76% 48%;
+    --radius: 0.6rem;
 
-    /* Sidebar desktop sobre (ardoise profonde) */
-    --sidebar-background: 222 40% 12%;
-    --sidebar-foreground: 213 24% 84%;
-    --sidebar-primary: 217 91% 60%;
+    --sidebar-background: 222 47% 15%;
+    --sidebar-foreground: 214 20% 80%;
+    --sidebar-primary: 221 83% 53%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 222 33% 18%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 222 30% 20%;
+    --sidebar-accent: 222 38% 22%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 222 36% 22%;
+  }
+
+  /* Thème Ardoise (Sombre sobre) */
+  .theme-dark {
+    --background: 225 9% 9%;
+    --foreground: 220 14% 94%;
+    --card: 225 9% 13%;
+    --card-foreground: 220 14% 94%;
+    --popover: 225 9% 13%;
+    --popover-foreground: 220 14% 94%;
+    --primary: 175 84% 32%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 225 8% 18%;
+    --secondary-foreground: 220 14% 94%;
+    --muted: 225 8% 17%;
+    --muted-foreground: 218 11% 65%;
+    --accent: 175 60% 18%;
+    --accent-foreground: 168 76% 70%;
+    --destructive: 0 72% 54%;
+    --destructive-foreground: 0 0% 98%;
+    --success: 152 62% 42%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 92% 52%;
+    --warning-foreground: 240 10% 8%;
+    --border: 225 8% 21%;
+    --input: 225 8% 22%;
+    --ring: 175 84% 32%;
+    --radius: 0.6rem;
+
+    --sidebar-background: 225 9% 11%;
+    --sidebar-foreground: 218 11% 75%;
+    --sidebar-primary: 175 84% 32%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 175 60% 18%;
+    --sidebar-accent-foreground: 168 76% 70%;
+    --sidebar-border: 225 8% 20%;
   }
 
   * {
@@ -54,7 +127,6 @@
   }
 }
 
-/* Barres de défilement discrètes orientées bureau */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -65,10 +137,6 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: hsl(215 16% 78%);
+  background-color: hsl(var(--border));
   border-radius: 9999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background-color: hsl(215 16% 64%);
 }
