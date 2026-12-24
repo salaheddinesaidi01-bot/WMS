@@ -15,7 +15,10 @@ import {
 } from "@/lib/rate-limit";
 
 const loginSchema = z.object({
-  username: z.string().trim().min(1, "L'identifiant est requis."),
+  email: z
+    .string()
+    .trim()
+    .email("Veuillez saisir une adresse e-mail valide."),
   password: z.string().min(1, "Le mot de passe est requis."),
 });
 
@@ -50,25 +53,40 @@ export async function POST(request: Request) {
       );
     }
 
-    const { username, password } = parsed.data;
+    const email = parsed.data.email.toLowerCase();
     const user = await prisma.user.findUnique({
-      where: { username },
+      where: { email },
+      include: {
+        memberships: {
+          where: { isActive: true },
+          orderBy: { createdAt: "asc" },
+          take: 1,
+        },
+      },
     });
 
     if (!user) {
       recordFailedLogin(ip);
       return NextResponse.json(
-        { error: "Identifiant ou mot de passe incorrect." },
+        { error: "E-mail ou mot de passe incorrect." },
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
 
-    const valid = await bcrypt.compare(password, user.passwordHash);
+    const valid = await bcrypt.compare(parsed.data.password, user.passwordHash);
     if (!valid) {
       recordFailedLogin(ip);
       return NextResponse.json(
-        { error: "Identifiant ou mot de passe incorrect." },
+        { error: "E-mail ou mot de passe incorrect." },
         { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const membership = user.memberships[0];
+    if (!membership) {
+      return NextResponse.json(
+        { error: "Aucun espace de travail actif associé à ce compte." },
+        { status: 403, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -76,13 +94,16 @@ export async function POST(request: Request) {
 
     const token = await signSessionToken({
       sub: user.id,
-      username: user.username,
+      email: user.email,
+      name: user.name,
+      workspaceId: membership.workspaceId,
+      role: membership.role,
     });
 
     const response = NextResponse.json(
       {
         ok: true,
-        user: { username: user.username },
+        user: { email: user.email, name: user.name, role: membership.role },
       },
       { headers: NO_STORE_HEADERS }
     );

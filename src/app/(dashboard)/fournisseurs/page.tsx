@@ -1,14 +1,26 @@
-import type { Metadata } from "next";
-import { getSuppliers } from "@/lib/queries/parties";
-import { SuppliersView } from "@/components/parties/suppliers-view";
-
-export const metadata: Metadata = {
-  title: "Fournisseurs",
-};
+import { requireSession } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { getPurchases, getSuppliers } from "@/lib/queries/purchases";
+import { SuppliersView } from "@/components/suppliers/suppliers-view";
 
 export const dynamic = "force-dynamic";
 
-export default async function SuppliersPage() {
-  const suppliers = await getSuppliers();
-  return <SuppliersView suppliers={suppliers} />;
+export default async function FournisseursPage() {
+  const session = await requireSession();
+  const [suppliers, purchases, workspace] = await Promise.all([
+    getSuppliers(session.workspaceId),
+    getPurchases(session.workspaceId),
+    prisma.workspace.findUnique({
+      where: { id: session.workspaceId },
+      select: { currency: true },
+    }),
+  ]);
+
+  return (
+    <SuppliersView
+      suppliers={suppliers}
+      purchases={purchases}
+      currency={workspace?.currency ?? "DZD"}
+    />
+  );
 }

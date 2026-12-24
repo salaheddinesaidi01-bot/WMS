@@ -8,235 +8,618 @@ datasource db {
 }
 
 // ============================================================================
-// ENUMS
+// ENUMS — ERP E-COMMERCE COD MULTI-TENANT
 // ============================================================================
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  CONFIRMATRICE
+  PREPARATEUR
+}
+
+enum OrderSource {
+  MANUAL
+  CSV
+  GOOGLE_SHEETS
+  SHOPIFY
+  WOOCOMMERCE
+  YOUCAN
+  API
+}
+
+enum OrderStatus {
+  NEW
+  CALLBACK
+  CONFIRMED
+  CANCELLED
+  PREPARED
+  SHIPPED
+  DELIVERED
+  RETURNED
+}
+
+enum CallOutcome {
+  ANSWERED_CONFIRMED
+  NO_ANSWER
+  BUSY
+  UNREACHABLE
+  CALLBACK_REQUESTED
+  CANCELLED_BY_CLIENT
+  WRONG_NUMBER
+}
 
 enum StockMovementType {
   IN
   OUT
+  RESERVE
+  RELEASE
+  RETURN
   ADJUSTMENT
 }
 
-enum DocumentType {
-  BL
-  INVOICE
+enum CourierProvider {
+  YALIDINE
+  ZREXPRESS
+  CUSTOM
 }
 
-enum DocumentStatus {
+enum ShipmentStatus {
+  CREATED
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  RETURNED
+  FAILED
+}
+
+enum CodEntryType {
+  EXPECTED_COD
+  COLLECTED_BY_COURIER
+  COURIER_REMITTANCE
+  SHIPPING_FEE
+  RETURN_FEE
+  PRODUCT_COST
+  SALE
+  EXPENSE
+  CHARGE
+}
+
+enum CodDirection {
+  CREDIT
+  DEBIT
+}
+
+enum IntegrationChannel {
+  SHOPIFY
+  WOOCOMMERCE
+  YOUCAN
+  GOOGLE_SHEETS
+  CUSTOM_API
+}
+
+enum PurchaseStatus {
   DRAFT
-  VALIDATED
+  RECEIVED
   CANCELLED
 }
 
-enum PaymentStatus {
+enum PurchasePaymentStatus {
   UNPAID
   PARTIAL
   PAID
 }
 
-enum PaymentMethod {
-  CASH
-  CHECK
-  TRANSFER
-  OTHER
-}
+// ============================================================================
+// MULTI-TENANT : WORKSPACES, UTILISATEURS & ÉQUIPE
+// ============================================================================
 
-// ============================================================================
-// AUTHENTIFICATION & PARAMÈTRES ENTREPRISE
-// ============================================================================
+model Workspace {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  storeName   String
+  currency    String   @default("DZD")
+  phone       String   @default("")
+  email       String   @default("")
+  address     String   @default("")
+  rc          String   @default("")
+  nif         String   @default("")
+  nis         String   @default("")
+  ai          String   @default("")
+  logoDataUrl String   @default("")
+  vatRate     Decimal  @default(19) @db.Decimal(5, 2)
+  defaultShippingFee Decimal @default(600) @db.Decimal(12, 2)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  memberships  Membership[]
+  warehouses   Warehouse[]
+  products     Product[]
+  movements    StockMovement[]
+  orders       Order[]
+  customers    Customer[]
+  suppliers    Supplier[]
+  purchases    Purchase[]
+  shipments    Shipment[]
+  couriers     CourierConfig[]
+  integrations IntegrationConfig[]
+  codEntries   CodLedgerEntry[]
+  auditLogs    AuditLog[]
+  sequences         OrderSequence[]
+  purchaseSequences PurchaseSequence[]
+  employees         Employee[]
+  salaryPayments    SalaryPayment[]
+}
 
 model User {
   id           String   @id @default(cuid())
-  username     String   @unique
+  email        String   @unique
+  name         String
+  phone        String   @default("")
   passwordHash String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+
+  memberships  Membership[]
+  lockedOrders Order[]       @relation("LockedOrders")
+  callAttempts CallAttempt[]
+  movements    StockMovement[]
+  auditLogs    AuditLog[]
 }
 
-model CompanySettings {
-  id              String   @id @default("default")
-  name            String
-  address         String   @default("")
-  phone           String   @default("")
-  email           String   @default("")
-  logo            String?
-  rc              String   @default("")
-  nif             String   @default("")
-  nis             String   @default("")
-  ai              String   @default("")
-  defaultCurrency String   @default("DZD")
-  defaultVatRate  Decimal  @default(19) @db.Decimal(5, 2)
-  blPrefix        String   @default("BL")
-  invoicePrefix   String   @default("FAC")
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+model Membership {
+  id          String        @id @default(cuid())
+  workspaceId String
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        WorkspaceRole @default(CONFIRMATRICE)
+  isActive    Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
 }
 
 // ============================================================================
-// CATALOGUE & STOCK
+// STOCK INTELLIGENT & MULTI-ENTREPÔTS
 // ============================================================================
 
-model Category {
-  id          String    @id @default(cuid())
-  name        String    @unique
-  description String?
-  products    Product[]
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+model Warehouse {
+  id          String   @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  wilaya      String   @default("Alger")
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  stocks    WarehouseStock[]
+  movements StockMovement[]
+  orders    Order[]
+  purchases Purchase[]
+
+  @@unique([workspaceId, name])
 }
 
 model Product {
-  id            String          @id @default(cuid())
-  sku           String          @unique
-  name          String
-  description   String?
-  unit          String          @default("pièce")
-  purchasePrice Decimal         @default(0) @db.Decimal(12, 2)
-  salePrice     Decimal         @default(0) @db.Decimal(12, 2)
-  /// Ne jamais modifier directement : passer exclusivement par StockMovement dans une transaction Prisma.
-  quantity      Decimal         @default(0) @db.Decimal(12, 3)
-  alertLevel    Decimal         @default(5) @db.Decimal(12, 3)
-  categoryId    String?
-  category      Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sku         String
+  name        String
+  category    String    @default("Général")
+  costPrice   Decimal   @default(0) @db.Decimal(12, 2)
+  salePrice   Decimal   @default(0) @db.Decimal(12, 2)
+  alertLevel  Int       @default(10)
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  stocks        WarehouseStock[]
   movements     StockMovement[]
-  documentItems DocumentItem[]
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
+  orderItems    OrderItem[]
+  purchaseItems PurchaseItem[]
 
-  @@index([categoryId])
-  @@index([name])
+  @@unique([workspaceId, sku])
+  @@index([workspaceId, name])
 }
 
-model StockMovement {
-  id               String            @id @default(cuid())
-  type             StockMovementType
-  /// Convention : IN > 0, OUT > 0, ADJUSTMENT = delta signé (+/-)
-  quantity         Decimal           @db.Decimal(12, 3)
-  previousQuantity Decimal?          @db.Decimal(12, 3)
-  newQuantity      Decimal?          @db.Decimal(12, 3)
-  note             String?
-  productId        String
-  product          Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
-  supplierId       String?
-  supplier         Supplier?         @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  documentId       String?
-  document         Document?         @relation(fields: [documentId], references: [id], onDelete: SetNull)
-  createdAt        DateTime          @default(now())
+model WarehouseStock {
+  id                String    @id @default(cuid())
+  warehouseId       String
+  warehouse         Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  productId         String
+  product           Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantityAvailable Int       @default(0)
+  quantityReserved  Int       @default(0)
+  updatedAt         DateTime  @updatedAt
 
-  @@index([productId, createdAt])
-  @@index([supplierId])
-  @@index([documentId])
-  @@index([createdAt])
-}
-
-// ============================================================================
-// TIERS (FOURNISSEURS & CLIENTS)
-// ============================================================================
-
-model Supplier {
-  id        String          @id @default(cuid())
-  name      String
-  phone     String          @default("")
-  email     String          @default("")
-  address   String          @default("")
-  rc        String          @default("")
-  nif       String          @default("")
-  nis       String          @default("")
-  ai        String          @default("")
-  movements StockMovement[]
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
-
-  @@index([name])
-}
-
-model Client {
-  id        String     @id @default(cuid())
-  name      String
-  phone     String     @default("")
-  email     String     @default("")
-  address   String     @default("")
-  rc        String     @default("")
-  nif       String     @default("")
-  nis       String     @default("")
-  ai        String     @default("")
-  documents Document[]
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
-
-  @@index([name])
-}
-
-// ============================================================================
-// DOCUMENTS COMMERCIAUX (BL & FACTURES) & PAIEMENTS
-// ============================================================================
-
-model Document {
-  id            String          @id @default(cuid())
-  type          DocumentType
-  number        String          @unique
-  status        DocumentStatus  @default(DRAFT)
-  paymentStatus PaymentStatus   @default(UNPAID)
-  date          DateTime        @default(now())
-  notes         String?
-  subtotalHT    Decimal         @default(0) @db.Decimal(12, 2)
-  vatRate       Decimal         @default(19) @db.Decimal(5, 2)
-  vatAmount     Decimal         @default(0) @db.Decimal(12, 2)
-  totalTTC      Decimal         @default(0) @db.Decimal(12, 2)
-  amountPaid    Decimal         @default(0) @db.Decimal(12, 2)
-  /// Garantit qu'une facture issue d'un BL validé ne déduit jamais le stock deux fois.
-  stockDeducted Boolean         @default(false)
-  clientId      String
-  client        Client          @relation(fields: [clientId], references: [id], onDelete: Restrict)
-  sourceBlId    String?         @unique
-  sourceBl      Document?       @relation("BlToInvoice", fields: [sourceBlId], references: [id], onDelete: SetNull)
-  invoice       Document?       @relation("BlToInvoice")
-  items         DocumentItem[]
-  payments      Payment[]
-  movements     StockMovement[]
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
-
-  @@index([type, status])
-  @@index([clientId])
-  @@index([date])
-}
-
-model DocumentItem {
-  id          String   @id @default(cuid())
-  documentId  String
-  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  productId   String
-  product     Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
-  designation String
-  quantity    Decimal  @db.Decimal(12, 3)
-  unitPrice   Decimal  @db.Decimal(12, 2)
-  totalLine   Decimal  @db.Decimal(12, 2)
-
-  @@index([documentId])
+  @@unique([warehouseId, productId])
   @@index([productId])
 }
 
-model Payment {
-  id         String        @id @default(cuid())
-  documentId String
-  document   Document      @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  amount     Decimal       @db.Decimal(12, 2)
-  method     PaymentMethod @default(CASH)
-  date       DateTime      @default(now())
-  note       String?
-  createdAt  DateTime      @default(now())
+model StockMovement {
+  id          String            @id @default(cuid())
+  workspaceId String
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  warehouseId String
+  warehouse   Warehouse         @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  productId   String
+  product     Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  orderId     String?
+  order       Order?            @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  purchaseId  String?
+  purchase    Purchase?         @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  userId      String?
+  user        User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  type        StockMovementType
+  quantity    Int
+  note        String?
+  createdAt   DateTime          @default(now())
 
-  @@index([documentId])
-  @@index([date])
+  @@index([workspaceId, createdAt])
+  @@index([productId])
+  @@index([orderId])
 }
 
-/// Compteur transactionnel par type de document et année (ex: BL-2026-0001).
-model DocumentSequence {
-  id         String       @id @default(cuid())
-  type       DocumentType
-  year       Int
-  lastNumber Int          @default(0)
+// ============================================================================
+// CLIENTS & COMMANDES / VENTES
+// ============================================================================
 
-  @@unique([type, year])
+model Customer {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  phone       String
+  wilayaCode  String    @default("16")
+  wilayaName  String    @default("Alger")
+  commune     String    @default("")
+  address     String    @default("")
+  rc          String    @default("")
+  nif         String    @default("")
+  nis         String    @default("")
+  ai          String    @default("")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  orders Order[]
+
+  @@unique([workspaceId, phone])
+  @@index([workspaceId, name])
 }
+
+model Order {
+  id             String      @id @default(cuid())
+  workspaceId    String
+  workspace      Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  customerId     String?
+  customer       Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  orderNumber    String
+  externalRef    String?
+  source         OrderSource @default(MANUAL)
+  status         OrderStatus @default(NEW)
+  customerName   String
+  customerPhone  String
+  customerRc     String      @default("")
+  customerNif    String      @default("")
+  customerNis    String      @default("")
+  customerAi     String      @default("")
+  wilayaCode     String      @default("16")
+  wilayaName     String      @default("Alger")
+  commune        String      @default("")
+  address        String      @default("")
+  subtotal       Decimal     @default(0) @db.Decimal(12, 2)
+  shippingFee    Decimal     @default(0) @db.Decimal(12, 2)
+  discount       Decimal     @default(0) @db.Decimal(12, 2)
+  totalCOD       Decimal     @default(0) @db.Decimal(12, 2)
+  warehouseId    String?
+  warehouse      Warehouse?  @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  suggestedCourier CourierProvider @default(YALIDINE)
+  stockReserved  Boolean     @default(false)
+  stockDeducted  Boolean     @default(false)
+  /// Verrou anti-conflit : empêche deux confirmatrices de traiter la même commande simultanément
+  lockedByUserId String?
+  lockedByUser   User?       @relation("LockedOrders", fields: [lockedByUserId], references: [id], onDelete: SetNull)
+  lockedUntil    DateTime?
+  notes          String?
+  confirmedAt    DateTime?
+  shippedAt      DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  items        OrderItem[]
+  callAttempts CallAttempt[]
+  shipment     Shipment?
+  movements    StockMovement[]
+  codEntries   CodLedgerEntry[]
+
+  @@unique([workspaceId, orderNumber])
+  @@index([workspaceId, status, createdAt])
+  @@index([workspaceId, externalRef])
+  @@index([customerPhone])
+}
+
+model OrderItem {
+  id        String  @id @default(cuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  title     String
+  quantity  Int
+  unitPrice Decimal @db.Decimal(12, 2)
+  totalLine Decimal @db.Decimal(12, 2)
+
+  @@index([orderId])
+}
+
+model CallAttempt {
+  id             String      @id @default(cuid())
+  orderId        String
+  order          Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  agentId        String?
+  agent          User?       @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  outcome        CallOutcome
+  note           String?
+  nextCallbackAt DateTime?
+  createdAt      DateTime    @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+model OrderSequence {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  year        Int
+  lastNumber  Int       @default(0)
+
+  @@unique([workspaceId, year])
+}
+
+// ============================================================================
+// TRANSPORTEURS ALGÉRIE (YALIDINE, ZREXPRESS) & EXPÉDITIONS
+// ============================================================================
+
+model CourierConfig {
+  id          String          @id @default(cuid())
+  workspaceId String
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  provider    CourierProvider
+  label       String
+  apiId       String          @default("")
+  apiToken    String          @default("")
+  isActive    Boolean         @default(false)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@unique([workspaceId, provider])
+}
+
+model Shipment {
+  id             String          @id @default(cuid())
+  workspaceId    String
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  orderId        String          @unique
+  order          Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  provider       CourierProvider
+  trackingNumber String
+  status         ShipmentStatus  @default(CREATED)
+  codAmount      Decimal         @default(0) @db.Decimal(12, 2)
+  shippingCost   Decimal         @default(0) @db.Decimal(12, 2)
+  reconciled     Boolean         @default(false)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  codEntries CodLedgerEntry[]
+
+  @@index([workspaceId, status])
+  @@index([trackingNumber])
+}
+
+// ============================================================================
+// GRAND LIVRE FINANCIER COD (DZD)
+// ============================================================================
+
+model CodLedgerEntry {
+  id          String       @id @default(cuid())
+  workspaceId String
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  orderId     String?
+  order       Order?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  purchaseId  String?
+  purchase    Purchase?    @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  shipmentId  String?
+  shipment    Shipment?    @relation(fields: [shipmentId], references: [id], onDelete: SetNull)
+  type        CodEntryType
+  direction   CodDirection
+  category    String       @default("Général")
+  account     String       @default("Espèces")
+  reference   String       @default("")
+  amount      Decimal      @db.Decimal(12, 2)
+  cogs        Decimal      @default(0) @db.Decimal(12, 2)
+  entryDate   DateTime     @default(now())
+  note        String?
+  createdAt   DateTime     @default(now())
+
+  @@index([workspaceId, entryDate])
+  @@index([workspaceId, createdAt])
+  @@index([orderId])
+}
+
+// ============================================================================
+// INTÉGRATIONS BOUTIQUES & JOURNAL D'AUDIT
+// ============================================================================
+
+model IntegrationConfig {
+  id            String             @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  channel       IntegrationChannel
+  name          String
+  storeUrl      String             @default("")
+  webhookSecret String             @default("")
+  isActive      Boolean            @default(false)
+  lastSyncAt    DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  @@index([workspaceId, channel])
+}
+
+model AuditLog {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId      String?
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action      String
+  entityType  String
+  entityId    String
+  beforeData  Json?
+  afterData   Json?
+  createdAt   DateTime  @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([entityType, entityId])
+}
+
+// ============================================================================
+// FOURNISSEURS & ACHATS (APPROVISIONNEMENTS)
+// ============================================================================
+
+model Supplier {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  phone       String
+  address     String    @default("")
+  rc          String    @default("")
+  nif         String    @default("")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  purchases Purchase[]
+
+  @@unique([workspaceId, phone])
+  @@index([workspaceId, name])
+}
+
+model Purchase {
+  id             String                @id @default(cuid())
+  workspaceId    String
+  workspace      Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  purchaseNumber String
+  supplierId     String?
+  supplier       Supplier?             @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  supplierName   String
+  supplierPhone  String
+  warehouseId    String?
+  warehouse      Warehouse?            @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  status         PurchaseStatus        @default(RECEIVED)
+  paymentStatus  PurchasePaymentStatus @default(PAID)
+  totalAmount    Decimal               @default(0) @db.Decimal(12, 2)
+  amountPaid     Decimal               @default(0) @db.Decimal(12, 2)
+  stockAdded     Boolean               @default(true)
+  notes          String?
+  receivedAt     DateTime?             @default(now())
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  items      PurchaseItem[]
+  movements  StockMovement[]
+  codEntries CodLedgerEntry[]
+
+  @@unique([workspaceId, purchaseNumber])
+  @@index([workspaceId, createdAt])
+}
+
+model PurchaseItem {
+  id         String   @id @default(cuid())
+  purchaseId String
+  purchase   Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  productId  String
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  title      String
+  quantity   Int
+  unitCost   Decimal  @db.Decimal(12, 2)
+  totalLine  Decimal  @db.Decimal(12, 2)
+
+  @@index([purchaseId])
+}
+
+model PurchaseSequence {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  year        Int
+  lastNumber  Int       @default(0)
+
+  @@unique([workspaceId, year])
+}
+
+// ============================================================================
+// GESTION DU PERSONNEL & SALAIRES
+// ============================================================================
+
+model Employee {
+  id            String          @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  fullName      String
+  roleTitle     String          @default("Employé")
+  phone         String          @default("")
+  payFrequency  String          @default("Mensuel") // Mensuel, Hebdomadaire, Quotidien
+  monthlySalary Decimal         @default(0) @db.Decimal(12, 2)
+  hiredAt       DateTime        @default(now())
+  isActive      Boolean         @default(true)
+  notes         String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  payments      SalaryPayment[]
+  absences      EmployeeAbsence[]
+
+  @@index([workspaceId, isActive])
+}
+
+model SalaryPayment {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employeeId  String
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  kind        String    @default("Salaire") // Salaire, Avance, Prime
+  amount      Decimal   @db.Decimal(12, 2)
+  account     String    @default("Espèces")
+  monthKey    String    // YYYY-MM
+  paidAt      DateTime  @default(now())
+  note        String?
+  createdAt   DateTime  @default(now())
+
+  @@index([workspaceId, monthKey])
+  @@index([employeeId, monthKey])
+}
+
+model EmployeeAbsence {
+  id          String   @id @default(cuid())
+  workspaceId String
+  employeeId  String
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  days        Decimal  @default(1) @db.Decimal(5, 2)
+  absenceDate DateTime @default(now())
+  monthKey    String   // YYYY-MM
+  note        String?
+  settled     Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, settled])
+  @@index([employeeId, settled])
+}
+
