@@ -15,16 +15,24 @@ import {
   createFinanceEntry,
   deleteFinanceEntry,
 } from "@/lib/actions/finance";
+import { recordClientOrderPayment } from "@/lib/actions/orders";
+import { recordPurchasePayment } from "@/lib/actions/purchases";
 import { downloadCsv } from "@/lib/csv";
 import { formatCurrency, formatDateTime } from "@/lib/utils";
 import type {
+  ClientReceivableDTO,
   FinanceEntryDTO,
   MonthlyFinanceSummary,
+  SupplierDebtDTO,
 } from "@/lib/queries/finance";
 
 interface FinanceViewProps {
   entries: FinanceEntryDTO[];
   monthlySummary: MonthlyFinanceSummary[];
+  clientReceivables?: ClientReceivableDTO[];
+  supplierDebts?: SupplierDebtDTO[];
+  totalClientReceivables?: number;
+  totalSupplierDebts?: number;
   currency: string;
 }
 
@@ -42,6 +50,10 @@ const ACCOUNTS = ["Espèces", "CCP / BaridiMob", "Banque"];
 export function FinanceView({
   entries,
   monthlySummary,
+  clientReceivables = [],
+  supplierDebts = [],
+  totalClientReceivables = 0,
+  totalSupplierDebts = 0,
   currency,
 }: FinanceViewProps) {
   const router = useRouter();
@@ -50,8 +62,32 @@ export function FinanceView({
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
-  const [subTab, setSubTab] = useState<"journal" | "mensuel">("journal");
+  const [subTab, setSubTab] = useState<"journal" | "mensuel" | "creances" | "dettes">("journal");
   const [modalOpen, setModalOpen] = useState(false);
+
+  function handleSettleReceivable(orderId: string, amountDue: number, name: string) {
+    startTransition(async () => {
+      const res = await recordClientOrderPayment({ orderId, amount: amountDue, account: "Espèces" });
+      if (!res.ok) {
+        showErpToast("err", res.error ?? "Erreur d'encaissement.");
+        return;
+      }
+      showErpToast("ok", `Créance de ${name} encaissée !`);
+      router.refresh();
+    });
+  }
+
+  function handleSettleSupplierDebt(purchaseId: string, amountDue: number, name: string) {
+    startTransition(async () => {
+      const res = await recordPurchasePayment(purchaseId, amountDue, "Espèces");
+      if (!res.ok) {
+        showErpToast("err", res.error ?? "Erreur de règlement.");
+        return;
+      }
+      showErpToast("ok", `Dette fournisseur (${name}) réglée !`);
+      router.refresh();
+    });
+  }
 
   const [kind, setKind] = useState<"EXPENSE" | "CHARGE">("EXPENSE");
   const [category, setCategory] = useState("Publicité / Ads");
@@ -79,20 +115,42 @@ export function FinanceView({
   }, [entries, selectedMonth]);
 
   const kpis = useMemo(() => {
-    const ventes = filteredEntries
-      .filter((e) => e.direction === "CREDIT")
+    const ventesBrutes = filteredEntries
+      .filter((e) => e.direction === "CREDIT" && e.category !== "Avoirs & Retours fournisseurs")
       .reduce((s, e) => s + e.amount, 0);
-    const cogs = filteredEntries
-      .filter((e) => e.direction === "CREDIT")
+    const cogsBrut = filteredEntries
+      .filter((e) => e.direction === "CREDIT" && e.category !== "Avoirs & Retours fournisseurs")
       .reduce((s, e) => s + e.cogs, 0);
+    const avoirsClients = filteredEntries
+      .filter((e) => e.category === "Avoirs & Retours clients")
+      .reduce((s, e) => s + e.amount, 0);
+    const avoirsClientsCogs = filteredEntries
+      .filter((e) => e.category === "Avoirs & Retours clients")
+      .reduce((s, e) => s + e.cogs, 0);
+    const avoirsFournisseurs = filteredEntries
+      .filter((e) => e.category === "Avoirs & Retours fournisseurs")
+      .reduce((s, e) => s + e.amount, 0);
+    const achatsStockBrut = filteredEntries
+      .filter((e) => e.direction === "DEBIT" && e.category === "Achat marchandise")
+      .reduce((s, e) => s + e.amount, 0);
+    // Option A : les achats de stock restent visibles dans le journal mais ne sont PAS déduits une 2e fois du bénéfice réel
     const depenses = filteredEntries
-      .filter((e) => e.direction === "DEBIT" && e.type !== "CHARGE")
+      .filter(
+        (e) =>
+          e.direction === "DEBIT" &&
+          e.type !== "CHARGE" &&
+          e.category !== "Avoirs & Retours clients" &&
+          e.category !== "Achat marchandise"
+      )
       .reduce((s, e) => s + e.amount, 0);
     const charges = filteredEntries
       .filter((e) => e.direction === "DEBIT" && e.type === "CHARGE")
       .reduce((s, e) => s + e.amount, 0);
+    const ventes = Math.max(0, ventesBrutes - avoirsClients);
+    const cogs = Math.max(0, cogsBrut - avoirsClientsCogs);
+    const achatsStock = Math.max(0, achatsStockBrut - avoirsFournisseurs);
     const beneficeReel = ventes - cogs - depenses - charges;
-    return { ventes, cogs, depenses, charges, beneficeReel };
+    return { ventes, cogs, achatsStock, depenses, charges, beneficeReel };
   }, [filteredEntries]);
 
   function handleCreate(e: React.FormEvent) {
@@ -159,9 +217,6 @@ export function FinanceView({
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Gestion financière
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Ventes livrées, dépenses, charges et calcul du bénéfice réel mensuel.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -257,8 +312,40 @@ export function FinanceView({
         </div>
       </div>
 
+      {/* Créances & Dettes KPIs */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div
+          onClick={() => setSubTab("creances")}
+          className="cursor-pointer rounded-xl border border-blue-200 bg-blue-50/40 p-4 transition hover:bg-blue-50/70"
+        >
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-blue-900">Créances clients (À encaisser)</p>
+            <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
+              {clientReceivables.length} vente(s)
+            </span>
+          </div>
+          <p className="mt-1.5 text-2xl font-bold tabular-nums text-blue-700">
+            {formatCurrency(totalClientReceivables, currency)}
+          </p>
+        </div>
+        <div
+          onClick={() => setSubTab("dettes")}
+          className="cursor-pointer rounded-xl border border-rose-200 bg-rose-50/40 p-4 transition hover:bg-rose-50/70"
+        >
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-rose-900">Dettes fournisseurs (À payer)</p>
+            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">
+              {supplierDebts.length} achat(s)
+            </span>
+          </div>
+          <p className="mt-1.5 text-2xl font-bold tabular-nums text-rose-700">
+            {formatCurrency(totalSupplierDebts, currency)}
+          </p>
+        </div>
+      </div>
+
       {/* Sous-onglets */}
-      <div className="inline-flex gap-1 rounded-lg border border-border bg-card p-1 text-xs">
+      <div className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-card p-1 text-xs">
         <button
           type="button"
           onClick={() => setSubTab("journal")}
@@ -280,6 +367,28 @@ export function FinanceView({
           }`}
         >
           Récapitulatif Mensuel
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab("creances")}
+          className={`rounded-md px-3 py-1.5 font-medium ${
+            subTab === "creances"
+              ? "bg-primary text-primary-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Créances clients ({clientReceivables.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab("dettes")}
+          className={`rounded-md px-3 py-1.5 font-medium ${
+            subTab === "dettes"
+              ? "bg-primary text-primary-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Dettes fournisseurs ({supplierDebts.length})
         </button>
       </div>
 
@@ -313,21 +422,33 @@ export function FinanceView({
                         {formatDateTime(entry.entryDate)}
                       </td>
                       <td className="px-4 py-3">
-                        <span
-                          className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-medium ${
-                            entry.direction === "CREDIT"
-                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                              : entry.type === "CHARGE"
-                              ? "border-amber-200 bg-amber-50 text-amber-700"
-                              : "border-rose-200 bg-rose-50 text-rose-700"
-                          }`}
-                        >
-                          {entry.direction === "CREDIT"
-                            ? "Vente"
-                            : entry.type === "CHARGE"
-                            ? "Charge"
-                            : "Dépense"}
-                        </span>
+                        {(() => {
+                          let label = "Dépense";
+                          let cls = "border-rose-200 bg-rose-50 text-rose-700";
+                          if (entry.category === "Achat marchandise") {
+                            label = "Dépense (Achat stock)";
+                            cls = "border-rose-200 bg-rose-50 text-rose-700";
+                          } else if (entry.category === "Avoirs & Retours clients") {
+                            label = "Dépense (Retour client)";
+                            cls = "border-amber-200 bg-amber-50 text-amber-700";
+                          } else if (entry.category === "Avoirs & Retours fournisseurs") {
+                            label = "Avoir fournisseur";
+                            cls = "border-sky-200 bg-sky-50 text-sky-700";
+                          } else if (entry.direction === "CREDIT") {
+                            label = "Vente";
+                            cls = "border-emerald-200 bg-emerald-50 text-emerald-700";
+                          } else if (entry.type === "CHARGE") {
+                            label = "Charge";
+                            cls = "border-amber-200 bg-amber-50 text-amber-700";
+                          }
+                          return (
+                            <span
+                              className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-medium ${cls}`}
+                            >
+                              {label}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-3 font-medium text-foreground">
                         {entry.category}
@@ -371,7 +492,7 @@ export function FinanceView({
             </table>
           </div>
         </div>
-      ) : (
+      ) : subTab === "mensuel" ? (
         <div className="overflow-hidden rounded-xl border border-border bg-card">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -416,6 +537,128 @@ export function FinanceView({
                         }`}
                       >
                         {formatCurrency(row.beneficeReel, currency)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : subTab === "creances" ? (
+        <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-border bg-muted/50 text-xs uppercase text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Vente N°</th>
+                  <th className="px-4 py-3 font-semibold">Client</th>
+                  <th className="px-4 py-3 font-semibold">Date</th>
+                  <th className="px-4 py-3 text-right font-semibold">Total Net</th>
+                  <th className="px-4 py-3 text-right font-semibold">Payé</th>
+                  <th className="px-4 py-3 text-right font-semibold">Reste à encaisser</th>
+                  <th className="px-4 py-3 text-right font-semibold">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {clientReceivables.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
+                      Aucune créance client en cours.
+                    </td>
+                  </tr>
+                ) : (
+                  clientReceivables.map((r) => (
+                    <tr key={r.orderId} className="hover:bg-muted/30">
+                      <td className="px-4 py-3 font-mono text-xs font-semibold text-primary">
+                        {r.orderNumber}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium">{r.customerName}</div>
+                        <div className="text-xs text-muted-foreground font-mono">{r.customerPhone}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-muted-foreground tabular-nums">
+                        {formatDateTime(r.createdAt)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {formatCurrency(r.totalNet, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-emerald-600">
+                        {formatCurrency(r.amountPaid, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold tabular-nums text-blue-700">
+                        {formatCurrency(r.remaining, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleSettleReceivable(r.orderId, r.remaining, r.customerName)}
+                          className="rounded-md bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                        >
+                          Encaisser
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-border bg-muted/50 text-xs uppercase text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Achat N°</th>
+                  <th className="px-4 py-3 font-semibold">Fournisseur</th>
+                  <th className="px-4 py-3 font-semibold">Date</th>
+                  <th className="px-4 py-3 text-right font-semibold">Total Net</th>
+                  <th className="px-4 py-3 text-right font-semibold">Payé</th>
+                  <th className="px-4 py-3 text-right font-semibold">Reste à payer</th>
+                  <th className="px-4 py-3 text-right font-semibold">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {supplierDebts.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
+                      Aucune dette fournisseur en cours.
+                    </td>
+                  </tr>
+                ) : (
+                  supplierDebts.map((d) => (
+                    <tr key={d.purchaseId} className="hover:bg-muted/30">
+                      <td className="px-4 py-3 font-mono text-xs font-semibold text-primary">
+                        {d.purchaseNumber}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium">{d.supplierName}</div>
+                        <div className="text-xs text-muted-foreground font-mono">{d.supplierPhone || "—"}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-muted-foreground tabular-nums">
+                        {formatDateTime(d.createdAt)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {formatCurrency(d.totalNet, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-emerald-600">
+                        {formatCurrency(d.amountPaid, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold tabular-nums text-rose-700">
+                        {formatCurrency(d.remaining, currency)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleSettleSupplierDebt(d.purchaseId, d.remaining, d.supplierName)}
+                          className="rounded-md bg-rose-600 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                        >
+                          Régler
+                        </button>
                       </td>
                     </tr>
                   ))

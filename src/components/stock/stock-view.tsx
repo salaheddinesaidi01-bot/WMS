@@ -76,10 +76,13 @@ export function StockView({
   currency,
 }: StockViewProps) {
   const router = useRouter();
-  const [tab, setTab] = React.useState<"products" | "movements">("products");
+  const [tab, setTab] = React.useState<"products" | "movements" | "fiche">("products");
   const [search, setSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<"all" | "ok" | "low" | "out">("all");
   const [movFilter, setMovFilter] = React.useState<"all" | StockMovementType>("all");
+  const [ficheDateFrom, setFicheDateFrom] = React.useState("");
+  const [ficheDateTo, setFicheDateTo] = React.useState("");
+  const [ficheProductId, setFicheProductId] = React.useState("ALL");
 
   // Modales
   const [prodOpen, setProdOpen] = React.useState(false);
@@ -103,6 +106,7 @@ export function StockView({
   const [mvProdId, setMvProdId] = React.useState(products[0]?.id ?? "");
   const [mvType, setMvType] = React.useState<"IN" | "OUT" | "ADJUSTMENT">("OUT");
   const [mvQty, setMvQty] = React.useState("1");
+  const [mvReason, setMvReason] = React.useState("Casse");
   const [mvNote, setMvNote] = React.useState("");
 
   // Formulaire entrepôt
@@ -126,6 +130,7 @@ export function StockView({
     setMvProdId(productId ?? products[0]?.id ?? "");
     setMvType("OUT");
     setMvQty("1");
+    setMvReason("Casse");
     setMvNote("");
     setError(null);
     setMovOpen(true);
@@ -176,6 +181,7 @@ export function StockView({
         productId: mvProdId,
         type: mvType,
         quantity: Number(mvQty),
+        reason: mvReason,
         note: mvNote,
       });
       if (!res.ok) {
@@ -251,6 +257,48 @@ export function StockView({
       return true;
     });
   }, [movements, search, movFilter]);
+
+  const ficheRows = React.useMemo(() => {
+    const chrono = [...movements].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const balances = new Map<string, number>();
+    const withBalance = chrono.map((m) => {
+      const prev = balances.get(m.product.id) ?? 0;
+      let delta = 0;
+      let inQty = 0;
+      let outQty = 0;
+      if (m.type === "IN" || m.type === "RETURN") {
+        delta = m.quantity;
+        inQty = m.quantity;
+      } else if (m.type === "OUT") {
+        delta = -m.quantity;
+        outQty = m.quantity;
+      } else if (m.type === "ADJUSTMENT") {
+        delta = m.quantity;
+        if (m.quantity >= 0) inQty = m.quantity;
+        else outQty = Math.abs(m.quantity);
+      }
+      const balanceAfter = prev + delta;
+      balances.set(m.product.id, balanceAfter);
+      return { ...m, inQty, outQty, balanceAfter };
+    });
+
+    const q = search.trim().toLowerCase();
+    return withBalance
+      .filter((m) => {
+        if (ficheProductId !== "ALL" && m.product.id !== ficheProductId) return false;
+        const day = m.createdAt.slice(0, 10);
+        if (ficheDateFrom && day < ficheDateFrom) return false;
+        if (ficheDateTo && day > ficheDateTo) return false;
+        if (q) {
+          const hay = [m.product.sku, m.product.name, m.reason, m.note ?? "", m.order?.orderNumber ?? ""]
+            .join(" ")
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .reverse();
+  }, [movements, ficheProductId, ficheDateFrom, ficheDateTo, search]);
 
   const totals = React.useMemo(() => {
     let available = 0;
@@ -358,13 +406,25 @@ export function StockView({
               <ArrowLeftRight className="h-3.5 w-3.5" />
               Mouvements synchronisés ({movements.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setTab("fiche")}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                tab === "fiche"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              Fiche de stock ({ficheRows.length})
+            </button>
           </div>
 
           <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
-            <div className="relative w-full sm:w-64">
+            <div className="relative w-full sm:w-56">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                placeholder="Rechercher SKU, produit, commande…"
+                placeholder="Rechercher SKU, produit, motif…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="pl-9"
@@ -388,7 +448,7 @@ export function StockView({
                   <SelectItem value="out">Rupture</SelectItem>
                 </SelectContent>
               </Select>
-            ) : (
+            ) : tab === "movements" ? (
               <Select
                 value={movFilter}
                 onValueChange={(v) =>
@@ -407,6 +467,50 @@ export function StockView({
                   ))}
                 </SelectContent>
               </Select>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <Select value={ficheProductId} onValueChange={setFicheProductId}>
+                  <SelectTrigger className="w-44">
+                    <SelectValue placeholder="Tous produits" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">Tous les produits</SelectItem>
+                    {products.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.sku} — {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  type="date"
+                  value={ficheDateFrom}
+                  onChange={(e) => setFicheDateFrom(e.target.value)}
+                  className="w-36 text-xs"
+                  title="Date début"
+                />
+                <Input
+                  type="date"
+                  value={ficheDateTo}
+                  onChange={(e) => setFicheDateTo(e.target.value)}
+                  className="w-36 text-xs"
+                  title="Date fin"
+                />
+                {(ficheDateFrom || ficheDateTo || ficheProductId !== "ALL") && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setFicheDateFrom("");
+                      setFicheDateTo("");
+                      setFicheProductId("ALL");
+                    }}
+                  >
+                    Réinitialiser
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -515,7 +619,7 @@ export function StockView({
                 )}
               </TableBody>
             </Table>
-          ) : (
+          ) : tab === "movements" ? (
             <Table>
               <TableHeader>
                 <TableRow>
@@ -559,7 +663,70 @@ export function StockView({
                       <TableCell className="font-mono text-xs text-primary">
                         {m.order?.orderNumber ?? "—"}
                       </TableCell>
+                      <TableCell className="max-w-xs text-xs text-muted-foreground">
+                        {m.reason ? (
+                          <span className="mr-1.5 inline-block rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground">
+                            {m.reason}
+                          </span>
+                        ) : null}
+                        <span className="truncate">{m.note ?? "—"}</span>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Date &amp; Heure</TableHead>
+                  <TableHead>Produit</TableHead>
+                  <TableHead>Opération &amp; Motif</TableHead>
+                  <TableHead className="text-right">Entrée (+)</TableHead>
+                  <TableHead className="text-right">Sortie (-)</TableHead>
+                  <TableHead className="text-right">Solde après</TableHead>
+                  <TableHead>Réf / Note</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {ficheRows.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={7} className="py-10 text-center text-muted-foreground">
+                      Aucune opération trouvée pour cette période / ce produit.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  ficheRows.map((m) => (
+                    <TableRow key={m.id}>
+                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                        {formatDateTime(m.createdAt)}
+                      </TableCell>
+                      <TableCell>
+                        <div className="font-medium">{m.product.name}</div>
+                        <div className="font-mono text-xs text-muted-foreground">{m.product.sku}</div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={movementBadgeVariant(m.type)}>
+                          {MOVEMENT_TYPE_LABELS[m.type]}
+                        </Badge>
+                        {m.reason ? (
+                          <span className="ml-1.5 inline-block rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-semibold">
+                            {m.reason}
+                          </span>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="text-right font-mono font-semibold text-emerald-600">
+                        {m.inQty > 0 ? `+${m.inQty}` : "—"}
+                      </TableCell>
+                      <TableCell className="text-right font-mono font-semibold text-rose-600">
+                        {m.outQty > 0 ? `-${m.outQty}` : "—"}
+                      </TableCell>
+                      <TableCell className="text-right font-mono font-bold text-foreground">
+                        {m.balanceAfter}
+                      </TableCell>
                       <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
+                        {m.order?.orderNumber ? `${m.order.orderNumber} · ` : ""}
                         {m.note ?? "—"}
                       </TableCell>
                     </TableRow>
@@ -690,8 +857,23 @@ export function StockView({
               <Input type="number" value={mvQty} onChange={(e) => setMvQty(e.target.value)} required />
             </div>
             <div className="space-y-1.5">
-              <Label>Motif / Note</Label>
-              <Input value={mvNote} onChange={(e) => setMvNote(e.target.value)} placeholder="Ex : Casse transport, inventaire physique" />
+              <Label>Motif (Justification) *</Label>
+              <Select value={mvReason} onValueChange={setMvReason}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Casse">Casse / Produit endommagé</SelectItem>
+                  <SelectItem value="Perte">Perte / Disparition</SelectItem>
+                  <SelectItem value="Erreur de stock">Erreur de stock / Inventaire</SelectItem>
+                  <SelectItem value="Vol">Vol</SelectItem>
+                  <SelectItem value="Péremption">Péremption</SelectItem>
+                  <SelectItem value="Échantillon / Don">Échantillon / Don</SelectItem>
+                  <SelectItem value="Autre">Autre justification</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Détail / Note</Label>
+              <Input value={mvNote} onChange={(e) => setMvNote(e.target.value)} placeholder="Ex : Carton écrasé lors du transport..." />
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setMovOpen(false)}>Annuler</Button>

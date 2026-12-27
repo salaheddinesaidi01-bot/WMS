@@ -17,6 +17,13 @@ export interface UpdateWorkspaceSettingsInput {
   logoDataUrl?: string;
   vatRate: number;
   defaultShippingFee: number;
+  requireSupplierOnPurchase?: boolean;
+  requireClientOnSale?: boolean;
+  showFiscalFields?: boolean;
+  profitMode?: "REAL" | "CASH";
+  enableClientsModule?: boolean;
+  enableSuppliersModule?: boolean;
+  enablePersonnelModule?: boolean;
 }
 
 export async function updateWorkspaceSettings(
@@ -43,12 +50,34 @@ export async function updateWorkspaceSettings(
         logoDataUrl: input.logoDataUrl ?? "",
         vatRate: Math.max(0, Math.min(100, Number(input.vatRate) || 0)),
         defaultShippingFee: Math.max(0, Number(input.defaultShippingFee) || 0),
+        ...(input.requireSupplierOnPurchase !== undefined && {
+          requireSupplierOnPurchase: input.requireSupplierOnPurchase,
+        }),
+        ...(input.requireClientOnSale !== undefined && {
+          requireClientOnSale: input.requireClientOnSale,
+        }),
+        ...(input.showFiscalFields !== undefined && {
+          showFiscalFields: input.showFiscalFields,
+        }),
+        ...(input.profitMode !== undefined && {
+          profitMode: input.profitMode,
+        }),
+        ...(input.enableClientsModule !== undefined && {
+          enableClientsModule: input.enableClientsModule,
+        }),
+        ...(input.enableSuppliersModule !== undefined && {
+          enableSuppliersModule: input.enableSuppliersModule,
+        }),
+        ...(input.enablePersonnelModule !== undefined && {
+          enablePersonnelModule: input.enablePersonnelModule,
+        }),
       },
     });
 
+    revalidatePath("/", "layout");
     revalidatePath("/parametres");
     revalidatePath("/commandes");
-    revalidatePath("/");
+    revalidatePath("/finance");
     return { ok: true };
   } catch (err) {
     return {

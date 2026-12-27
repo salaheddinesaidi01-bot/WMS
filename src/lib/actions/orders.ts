@@ -33,6 +33,7 @@ export interface CreateCodOrderInput {
   notes?: string | null;
   items: CreateOrderItemInput[];
   confirmImmediately?: boolean;
+  amountPaid?: number;
 }
 
 export interface CsvOrderRowInput {
@@ -193,6 +194,13 @@ export async function createCodOrder(
       }
 
       const totalCOD = Math.max(0, subtotal + shippingFee - discount);
+      const rawPaid =
+        input.amountPaid !== undefined && Number.isFinite(Number(input.amountPaid))
+          ? Number(input.amountPaid)
+          : totalCOD;
+      const amountPaid = Math.min(totalCOD, Math.max(0, rawPaid));
+      const paymentStatus =
+        amountPaid >= totalCOD ? "PAID" : amountPaid > 0 ? "PARTIAL" : "UNPAID";
       const orderNumber = await allocateOrderNumber(tx, session.workspaceId);
       const initialStatus: OrderStatus = input.confirmImmediately ? "CONFIRMED" : "NEW";
 
@@ -252,6 +260,8 @@ export async function createCodOrder(
           shippingFee,
           discount,
           totalCOD,
+          amountPaid,
+          paymentStatus,
           warehouseId,
           suggestedCourier: input.suggestedCourier ?? "YALIDINE",
           stockReserved: Boolean(input.confirmImmediately),
@@ -739,6 +749,252 @@ export async function deleteDraftOrder(orderId: string): Promise<ActionResult> {
     return {
       ok: false,
       error: err instanceof Error ? err.message : "Impossible de supprimer la commande.",
+    };
+  }
+}
+
+export async function recordClientOrderPayment(input: {
+  orderId: string;
+  amount: number;
+  account?: string;
+  note?: string | null;
+}): Promise<ActionResult<{ newPaid: number; paymentStatus: string }>> {
+  const session = await requireSession();
+  const amount = Number(input.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { ok: false, error: "Le montant doit être supérieur à 0." };
+  }
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: input.orderId, workspaceId: session.workspaceId },
+      });
+      if (!order) {
+        throw new CodStockError("Vente introuvable.");
+      }
+
+      const netTotal = Math.max(0, Number(order.totalCOD) - Number(order.returnedAmount));
+      const currentPaid = Number(order.amountPaid);
+      const remaining = Math.max(0, netTotal - currentPaid);
+      if (remaining <= 0) {
+        throw new CodStockError("Cette vente est déjà entièrement payée.");
+      }
+
+      const payAmt = Math.min(remaining, amount);
+      const newPaid = currentPaid + payAmt;
+      const paymentStatus =
+        newPaid >= netTotal ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
+
+      await tx.order.update({
+        where: { id: order.id },
+        data: { amountPaid: newPaid, paymentStatus },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          workspaceId: session.workspaceId,
+          userId: session.sub,
+          action: "CLIENT_PAYMENT",
+          entityType: "Order",
+          entityId: order.id,
+          afterData: {
+            orderNumber: order.orderNumber,
+            customerName: order.customerName,
+            paid: payAmt,
+            account: input.account || "Espèces",
+            paymentStatus,
+          },
+        },
+      });
+
+      return { newPaid, paymentStatus };
+    });
+
+    revalidateOrderPaths();
+    return { ok: true, data: result };
+  } catch (err) {
+    if (err instanceof CodStockError) {
+      return { ok: false, error: err.message };
+    }
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erreur d'encaissement.",
+    };
+  }
+}
+
+export async function createClientReturn(input: {
+  orderId: string;
+  reason: string;
+  items: { productId: string; quantity: number }[];
+  refundAccount?: string;
+}): Promise<ActionResult<{ creditNoteNumber: string; totalAmount: number }>> {
+  const session = await requireSession();
+  const reason = input.reason.trim() || "Retour client";
+  const validItems = input.items.filter(
+    (i) => i.productId && Number.isInteger(Number(i.quantity)) && Number(i.quantity) > 0
+  );
+  if (validItems.length === 0) {
+    return { ok: false, error: "Sélectionnez au moins un produit à retourner." };
+  }
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: input.orderId, workspaceId: session.workspaceId },
+        include: { items: true },
+      });
+      if (!order) {
+        throw new CodStockError("Vente introuvable.");
+      }
+      if (!["CONFIRMED", "PREPARED", "SHIPPED", "DELIVERED"].includes(order.status)) {
+        throw new CodStockError(
+          "Seules les ventes validées / livrées peuvent faire l'objet d'un retour client."
+        );
+      }
+
+      const warehouseId = await resolveDefaultWarehouseId(tx, session.workspaceId, order.warehouseId);
+      const orderItemMap = new Map(order.items.map((i) => [i.productId, i]));
+
+      let returnTotal = 0;
+      const returnLines: {
+        productId: string;
+        title: string;
+        quantity: number;
+        unitPrice: number;
+        totalLine: number;
+      }[] = [];
+
+      for (const req of validItems) {
+        const line = orderItemMap.get(req.productId);
+        if (!line) {
+          throw new CodStockError("Produit absent de cette vente.");
+        }
+        const qty = Number(req.quantity);
+        if (qty > line.quantity) {
+          throw new CodStockError(
+            `Quantité retournée (${qty}) supérieure à la quantité vendue (${line.quantity}) pour « ${line.title} ».`
+          );
+        }
+
+        const unitPrice = Number(line.unitPrice);
+        const totalLine = qty * unitPrice;
+        returnTotal += totalLine;
+        returnLines.push({
+          productId: line.productId,
+          title: line.title,
+          quantity: qty,
+          unitPrice,
+          totalLine,
+        });
+
+        await applyWarehouseStockMovement(tx, {
+          workspaceId: session.workspaceId,
+          warehouseId,
+          productId: line.productId,
+          type: "RETURN",
+          quantity: qty,
+          orderId: order.id,
+          userId: session.sub,
+          reason: `Retour client (${reason})`,
+          note: `Avoir client sur ${order.orderNumber} — ${reason}`,
+        });
+      }
+
+      const year = new Date().getFullYear();
+      const count = await tx.creditNote.count({
+        where: { workspaceId: session.workspaceId, partyType: "CLIENT" },
+      });
+      const creditNoteNumber = `AV-CLI-${year}-${String(count + 1).padStart(4, "0")}`;
+
+      await tx.creditNote.create({
+        data: {
+          workspaceId: session.workspaceId,
+          number: creditNoteNumber,
+          partyType: "CLIENT",
+          orderId: order.id,
+          partyName: order.customerName,
+          partyPhone: order.customerPhone,
+          reason,
+          totalAmount: returnTotal,
+          items: returnLines,
+        },
+      });
+
+      const prevReturned = Number(order.returnedAmount);
+      const nextReturned = prevReturned + returnTotal;
+      const netTotal = Math.max(0, Number(order.totalCOD) - nextReturned);
+      const prevPaid = Number(order.amountPaid);
+      const nextPaid = Math.min(prevPaid, netTotal);
+      const nextPaymentStatus =
+        nextPaid >= netTotal ? "PAID" : nextPaid > 0 ? "PARTIAL" : "UNPAID";
+
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          returnedAmount: nextReturned,
+          amountPaid: nextPaid,
+          paymentStatus: nextPaymentStatus,
+        },
+      });
+
+      // Calculer le coût d'achat des articles retournés pour ajuster le COGS et le bénéfice réel
+      const returnedProducts = await tx.product.findMany({
+        where: { id: { in: returnLines.map((rl) => rl.productId) } },
+        select: { id: true, costPrice: true },
+      });
+      const costMap = new Map(returnedProducts.map((pr) => [pr.id, Number(pr.costPrice)]));
+      const returnedCogs = returnLines.reduce(
+        (s, rl) => s + rl.quantity * (costMap.get(rl.productId) ?? 0),
+        0
+      );
+
+      // Synchroniser systématiquement l'avoir client dans le grand livre financier
+      await tx.codLedgerEntry.create({
+        data: {
+          workspaceId: session.workspaceId,
+          orderId: order.id,
+          type: "EXPENSE",
+          direction: "DEBIT",
+          category: "Avoirs & Retours clients",
+          account: input.refundAccount || "Espèces",
+          reference: creditNoteNumber,
+          amount: returnTotal,
+          cogs: returnedCogs,
+          entryDate: new Date(),
+          note: `Avoir client ${creditNoteNumber} (${order.orderNumber}) — ${reason}`,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          workspaceId: session.workspaceId,
+          userId: session.sub,
+          action: "CLIENT_RETURN_CREATED",
+          entityType: "CreditNote",
+          entityId: order.id,
+          afterData: {
+            creditNoteNumber,
+            orderNumber: order.orderNumber,
+            returnTotal,
+            reason,
+          },
+        },
+      });
+
+      return { creditNoteNumber, totalAmount: returnTotal };
+    });
+
+    revalidateOrderPaths();
+    return { ok: true, data: result };
+  } catch (err) {
+    if (err instanceof CodStockError) {
+      return { ok: false, error: err.message };
+    }
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erreur lors du retour client.",
     };
   }
 }

@@ -42,6 +42,7 @@ export interface StockMovementDTO {
   id: string;
   type: StockMovementType;
   quantity: number;
+  reason: string;
   note: string | null;
   createdAt: string;
   product: { id: string; sku: string; name: string };
@@ -94,6 +95,9 @@ export interface OrderDTO {
   shippingFee: number;
   discount: number;
   totalCOD: number;
+  amountPaid: number;
+  paymentStatus: string;
+  returnedAmount: number;
   warehouseId: string | null;
   warehouseName: string | null;
   suggestedCourier: CourierProvider;
@@ -102,6 +106,19 @@ export interface OrderDTO {
   notes: string | null;
   createdAt: string;
   items: OrderItemDTO[];
+}
+
+export interface CreditNoteDTO {
+  id: string;
+  number: string;
+  partyType: string;
+  orderId: string | null;
+  purchaseId: string | null;
+  partyName: string;
+  partyPhone: string;
+  reason: string;
+  totalAmount: number;
+  createdAt: string;
 }
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {

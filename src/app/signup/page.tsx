@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ThemeSwitcher } from "@/components/layout/theme-switcher";
+import { ERP_PROFILES, type ErpModesConfig, type ErpProfileKey } from "@/lib/erp-config";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -26,8 +27,15 @@ export default function SignupPage() {
   const [email, setEmail] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [password, setPassword] = React.useState("");
+  const [profile, setProfile] = React.useState<ErpProfileKey>("PME");
+  const [erpModes, setErpModes] = React.useState<ErpModesConfig>(ERP_PROFILES.PME.config);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
+
+  function chooseProfile(key: ErpProfileKey) {
+    setProfile(key);
+    setErpModes(ERP_PROFILES[key].config);
+  }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -46,6 +54,7 @@ export default function SignupPage() {
           email,
           phone,
           password,
+          ...erpModes,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
@@ -178,6 +187,77 @@ export default function SignupPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                 />
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+                <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Profil de démarrage (modifiable plus tard dans Paramètres)
+                </Label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {(["SOLO", "PME"] as ErpProfileKey[]).map((key) => {
+                    const p = ERP_PROFILES[key];
+                    const active = profile === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => chooseProfile(key)}
+                        className={`rounded-lg border p-2.5 text-left transition ${
+                          active
+                            ? "border-primary bg-primary/10 ring-1 ring-primary"
+                            : "border-border bg-card hover:bg-muted/40"
+                        }`}
+                      >
+                        <div className="text-xs font-bold text-foreground">{p.label}</div>
+                        <div className="mt-0.5 text-[11px] text-muted-foreground">
+                          {p.description}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 text-[11px]">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={erpModes.enableClientsModule}
+                      onChange={(e) =>
+                        setErpModes((m) => ({ ...m, enableClientsModule: e.target.checked }))
+                      }
+                    />
+                    <span>Clients &amp; Retours</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={erpModes.enableSuppliersModule}
+                      onChange={(e) =>
+                        setErpModes((m) => ({ ...m, enableSuppliersModule: e.target.checked }))
+                      }
+                    />
+                    <span>Fournisseurs</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={erpModes.enablePersonnelModule}
+                      onChange={(e) =>
+                        setErpModes((m) => ({ ...m, enablePersonnelModule: e.target.checked }))
+                      }
+                    />
+                    <span>Personnel</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={erpModes.showFiscalFields}
+                      onChange={(e) =>
+                        setErpModes((m) => ({ ...m, showFiscalFields: e.target.checked }))
+                      }
+                    />
+                    <span>Champs fiscaux</span>
+                  </label>
+                </div>
               </div>
 
               <Button type="submit" className="w-full font-semibold" disabled={loading}>

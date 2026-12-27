@@ -64,25 +64,28 @@ export function Sidebar({ shell, userName, userRole }: SidebarProps) {
       badge: shell.pendingConfirmCount,
       badgeTone: "amber",
     },
+    ...(shell.workspace.enableClientsModule
+      ? [{ label: "Clients & Retours", href: "/clients", icon: Users }]
+      : []),
     {
       label: "Achats",
       href: "/achats",
       icon: ShoppingCart,
     },
-    {
-      label: "Fournisseurs",
-      href: "/fournisseurs",
-      icon: Users,
-    },
+    ...(shell.workspace.enableSuppliersModule
+      ? [{ label: "Fournisseurs", href: "/fournisseurs", icon: Users }]
+      : []),
     {
       label: "Gestion de stock",
       href: "/stock",
       icon: Package,
       badge: shell.lowStockCount,
-      badgeTone: "red",
+      badgeTone: "red" as const,
     },
     { label: "Gestion financière", href: "/finance", icon: Wallet },
-    { label: "Personnel", href: "/personnel", icon: UserCheck },
+    ...(shell.workspace.enablePersonnelModule
+      ? [{ label: "Personnel", href: "/personnel", icon: UserCheck }]
+      : []),
     { label: "Paramètres", href: "/parametres", icon: Settings },
   ];
 

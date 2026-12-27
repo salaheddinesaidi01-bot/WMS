@@ -9,14 +9,13 @@ import {
   AlertCircle,
   X,
   Trash2,
-  Wallet,
   XCircle,
   PackagePlus,
-  Pencil,
-  Users,
+  RotateCcw,
 } from "lucide-react";
 import {
   createPurchase,
+  createSupplierReturn,
   recordPurchasePayment,
   cancelPurchase,
   saveSupplier,
@@ -50,7 +49,7 @@ export function PurchasesView({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
-  const [activeTab, setActiveTab] = useState<"ORDERS" | "SUPPLIERS" | "BY_PRODUCT">("ORDERS");
+  const [activeTab, setActiveTab] = useState<"ORDERS" | "BY_PRODUCT">("ORDERS");
   const [search, setSearch] = useState("");
   const [paymentFilter, setPaymentFilter] = useState<string>("ALL");
   const [supplierFilter, setSupplierFilter] = useState<string>("ALL");
@@ -134,6 +133,54 @@ export function PurchasesView({
   }
 
   const [lines, setLines] = useState<PurchaseLineForm[]>(() => [makeDefaultLine()]);
+  const [retPurchase, setRetPurchase] = useState<PurchaseDTO | null>(null);
+  const [retQtys, setRetQtys] = useState<Record<string, string>>({});
+  const [retReason, setRetReason] = useState("Produit défectueux");
+  const [retAccount, setRetAccount] = useState("Espèces");
+
+  function openSupplierReturnModal(p: PurchaseDTO) {
+    setRetPurchase(p);
+    const initial: Record<string, string> = {};
+    for (const it of p.items) {
+      initial[it.productId] = "0";
+    }
+    setRetQtys(initial);
+    setRetReason("Produit défectueux");
+    setRetAccount("Espèces");
+  }
+
+  function handleSupplierReturn(ev: React.FormEvent) {
+    ev.preventDefault();
+    if (!retPurchase) return;
+    const items = retPurchase.items
+      .map((it) => ({
+        productId: it.productId,
+        quantity: Number(retQtys[it.productId]) || 0,
+      }))
+      .filter((x) => x.quantity > 0);
+    if (items.length === 0) {
+      showErpToast("err", "Indiquez au moins une quantité à retourner.");
+      return;
+    }
+    startTransition(async () => {
+      const res = await createSupplierReturn({
+        purchaseId: retPurchase.id,
+        reason: retReason,
+        items,
+        refundAccount: retAccount,
+      });
+      if (!res.ok) {
+        showErpToast("err", res.error ?? "Erreur lors du retour.");
+        return;
+      }
+      setRetPurchase(null);
+      showErpToast(
+        "ok",
+        `Avoir fournisseur ${res.data?.creditNoteNumber} créé (${formatCurrency(res.data?.totalAmount ?? 0, currency)}) !`
+      );
+      router.refresh();
+    });
+  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -505,11 +552,8 @@ export function PurchasesView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Achats &amp; Fournisseurs
+            Achats
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Réapprovisionnements fournisseurs synchronisés automatiquement avec le stock et les dépenses.
-          </p>
         </div>
 
         <button
@@ -563,10 +607,10 @@ export function PurchasesView({
         </div>
         <div className="rounded-xl border border-border bg-card p-4">
           <p className="text-xs font-medium text-muted-foreground">
-            Dettes Fournisseurs
+            Bons d&apos;achat
           </p>
-          <p className="mt-1.5 text-2xl font-bold tabular-nums text-rose-600">
-            {formatCurrency(kpis.debt, currency)}
+          <p className="mt-1.5 text-2xl font-bold tabular-nums text-foreground">
+            {filtered.length}
           </p>
         </div>
         <div className="rounded-xl border border-border bg-card p-4">
@@ -594,18 +638,6 @@ export function PurchasesView({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("SUPPLIERS")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium ${
-                activeTab === "SUPPLIERS"
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              Gestion des fournisseurs ({suppliers.length})
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveTab("BY_PRODUCT")}
               className={`rounded-md px-3 py-1.5 font-medium ${
                 activeTab === "BY_PRODUCT"
@@ -616,16 +648,6 @@ export function PurchasesView({
               Historique Produits &amp; Fournisseurs ({supplierProductHistory.length})
             </button>
           </div>
-          {activeTab === "SUPPLIERS" && (
-            <button
-              type="button"
-              onClick={() => openSupplierModal()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Ajouter fournisseur
-            </button>
-          )}
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row">
@@ -638,8 +660,6 @@ export function PurchasesView({
               placeholder={
                 activeTab === "ORDERS"
                   ? "Rechercher N° achat, fournisseur, téléphone..."
-                  : activeTab === "SUPPLIERS"
-                  ? "Rechercher fournisseur, téléphone, adresse..."
                   : "Rechercher référence, produit, fournisseur..."
               }
               className="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-sm text-foreground"
@@ -686,7 +706,7 @@ export function PurchasesView({
                 <th className="px-4 py-3 font-semibold">Fournisseur</th>
                 <th className="px-4 py-3 font-semibold">Articles</th>
                 <th className="px-4 py-3 text-right font-semibold">Total</th>
-                <th className="px-4 py-3 text-right font-semibold">Payé / Reste</th>
+                <th className="px-4 py-3 text-right font-semibold">Montant Payé</th>
                 <th className="px-4 py-3 font-semibold">Paiement</th>
                 <th className="px-4 py-3 text-right font-semibold">Actions</th>
               </tr>
@@ -701,7 +721,6 @@ export function PurchasesView({
                 </tr>
               ) : (
                 filtered.map((p) => {
-                  const remaining = Math.max(0, p.totalAmount - p.amountPaid);
                   const badge = PAYMENT_BADGE[p.paymentStatus] ?? PAYMENT_BADGE.UNPAID;
                   const isCancelled = p.status === "CANCELLED";
 
@@ -723,17 +742,17 @@ export function PurchasesView({
                         {p.items.map((i) => `${i.quantity}× ${i.productSku}`).join(", ")}
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-semibold text-foreground">
-                        {formatCurrency(p.totalAmount, currency)}
+                        <div>{formatCurrency(p.totalAmount, currency)}</div>
+                        {p.returnedAmount > 0 && (
+                          <div className="text-[11px] font-medium text-amber-600">
+                            Avoir : -{formatCurrency(p.returnedAmount, currency)}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-xs">
                         <div className="text-emerald-600">
                           {formatCurrency(p.amountPaid, currency)}
                         </div>
-                        {remaining > 0 && !isCancelled && (
-                          <div className="text-rose-600 font-semibold">
-                            Reste : {formatCurrency(remaining, currency)}
-                          </div>
-                        )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         {isCancelled ? (
@@ -749,18 +768,15 @@ export function PurchasesView({
                         )}
                       </td>
                       <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
-                        {!isCancelled && remaining > 0 && (
+                        {!isCancelled && (
                           <button
                             type="button"
-                            onClick={() => {
-                              setPayPurchase(p);
-                              setPayAmount(String(remaining));
-                              setPayAccount("Espèces");
-                            }}
-                            className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90"
+                            onClick={() => openSupplierReturnModal(p)}
+                            title="Retour fournisseur (Avoir)"
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
                           >
-                            <Wallet className="h-3.5 w-3.5" />
-                            Régler
+                            <RotateCcw className="h-3 w-3" />
+                            Retour
                           </button>
                         )}
                         {!isCancelled && (
@@ -783,92 +799,6 @@ export function PurchasesView({
           </table>
         </div>
       </div>
-      ) : activeTab === "SUPPLIERS" ? (
-        <div className="space-y-3">
-          {supplierStats.length === 0 ? (
-            <div className="rounded-xl border border-border bg-card px-4 py-12 text-center text-muted-foreground">
-              <Users className="mx-auto mb-2 h-8 w-8 opacity-40" />
-              Aucun fournisseur enregistré. Ajoutez-en un ou renseignez un fournisseur lors d&apos;un achat.
-            </div>
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-border bg-card">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-border bg-muted/40 text-xs uppercase text-muted-foreground">
-                    <tr>
-                      <th className="px-4 py-3 font-semibold">Fournisseur &amp; Coordonnées</th>
-                      <th className="px-4 py-3 font-semibold">Produits achetés (Qté · Prix)</th>
-                      <th className="px-4 py-3 text-right font-semibold">Bons</th>
-                      <th className="px-4 py-3 text-right font-semibold">Qté totale</th>
-                      <th className="px-4 py-3 text-right font-semibold">Total achats</th>
-                      <th className="px-4 py-3 text-right font-semibold">Payé / Dette</th>
-                      <th className="px-4 py-3 text-right font-semibold">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {supplierStats.map((s) => (
-                      <tr key={s.id} className="hover:bg-muted/20">
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-foreground">{s.name}</div>
-                          <div className="font-mono text-xs text-muted-foreground">{s.phone}</div>
-                          {s.address && (
-                            <div className="text-xs text-muted-foreground">{s.address}</div>
-                          )}
-                          {(s.rc || s.nif) && (
-                            <div className="font-mono text-[11px] text-muted-foreground">
-                              {s.rc ? `RC: ${s.rc}` : ""} {s.nif ? `NIF: ${s.nif}` : ""}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-xs">
-                          {s.products.length === 0 ? (
-                            <span className="text-muted-foreground">Aucun achat</span>
-                          ) : (
-                            <div className="space-y-1">
-                              {s.products.map((pr) => (
-                                <div key={pr.sku} className="flex items-center justify-between gap-2">
-                                  <span className="font-medium text-foreground">
-                                    <span className="font-mono text-primary">{pr.sku}</span> {pr.title}
-                                  </span>
-                                  <span className="font-mono text-muted-foreground">
-                                    {pr.qty} u · {formatCurrency(pr.lastCost, currency)}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono">{s.purchasesCount}</td>
-                        <td className="px-4 py-3 text-right font-mono font-semibold">{s.totalQty}</td>
-                        <td className="px-4 py-3 text-right font-mono font-semibold text-foreground">
-                          {formatCurrency(s.totalAmount, currency)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-xs">
-                          <div className="text-emerald-600">{formatCurrency(s.amountPaid, currency)}</div>
-                          {s.debt > 0 && (
-                            <div className="font-semibold text-rose-600">
-                              Dette : {formatCurrency(s.debt, currency)}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => openSupplierModal(s)}
-                            className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-muted"
-                          >
-                            <Pencil className="h-3 w-3" />
-                            Modifier
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
       ) : (
         <div className="space-y-3">
           {supplierProductHistory.length === 0 ? (
@@ -1786,6 +1716,101 @@ export function PurchasesView({
                   className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90"
                 >
                   {isPending ? "Enregistrement..." : "Enregistrer"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Retour Fournisseur (Avoir) */}
+      {retPurchase && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-border bg-card p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <h2 className="text-base font-bold text-foreground">
+                Retour fournisseur — {retPurchase.purchaseNumber}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setRetPurchase(null)}
+                className="rounded-lg p-1 text-muted-foreground hover:bg-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Génère un <strong>Avoir fournisseur</strong>, sort les quantités du stock et réduit la dette (ou enregistre un remboursement si déjà payé).
+            </p>
+            <form onSubmit={handleSupplierReturn} className="space-y-3">
+              <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-border p-3">
+                {retPurchase.items.map((it) => (
+                  <div key={it.productId} className="flex items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-foreground">{it.title}</div>
+                      <div className="text-muted-foreground">
+                        Acheté : {it.quantity} × {formatCurrency(it.unitCost, currency)}
+                      </div>
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      max={it.quantity}
+                      value={retQtys[it.productId] ?? "0"}
+                      onChange={(e) =>
+                        setRetQtys((prev) => ({ ...prev, [it.productId]: e.target.value }))
+                      }
+                      className="w-20 rounded-md border border-border bg-background px-2 py-1 text-right font-mono text-sm"
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Motif du retour *
+                  </label>
+                  <select
+                    value={retReason}
+                    onChange={(e) => setRetReason(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  >
+                    <option value="Produit défectueux">Produit défectueux</option>
+                    <option value="Erreur de livraison">Erreur de livraison</option>
+                    <option value="Endommagé au transport">Endommagé au transport</option>
+                    <option value="Périmé">Périmé</option>
+                    <option value="Autre">Autre</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Compte (si remboursement)
+                  </label>
+                  <select
+                    value={retAccount}
+                    onChange={(e) => setRetAccount(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  >
+                    <option value="Espèces">Espèces</option>
+                    <option value="CCP / BaridiMob">CCP / BaridiMob</option>
+                    <option value="Banque">Banque</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRetPurchase(null)}
+                  className="rounded-lg border border-border px-4 py-2 text-xs font-medium hover:bg-muted"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={isPending}
+                  className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+                >
+                  {isPending ? "Enregistrement..." : "Valider le retour (Avoir)"}
                 </button>
               </div>
             </form>

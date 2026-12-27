@@ -377,11 +377,8 @@ export function PersonnelView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Gestion du personnel
+            Personnel
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Employés, salaires mensuels, avances et synchronisation automatique avec les charges en Finance ({currentMonthKey}).
-          </p>
         </div>
         <button
           type="button"

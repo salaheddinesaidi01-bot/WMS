@@ -19,6 +19,10 @@ export default async function FinancePage() {
     <FinanceView
       entries={finance.entries}
       monthlySummary={finance.monthlySummary}
+      clientReceivables={finance.clientReceivables}
+      supplierDebts={finance.supplierDebts}
+      totalClientReceivables={finance.totalClientReceivables}
+      totalSupplierDebts={finance.totalSupplierDebts}
       currency={workspace?.currency ?? "DZD"}
     />
   );

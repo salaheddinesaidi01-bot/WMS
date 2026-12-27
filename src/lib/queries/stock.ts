@@ -86,6 +86,7 @@ export async function getStockMovements(
     id: m.id,
     type: m.type,
     quantity: m.quantity,
+    reason: m.reason,
     note: m.note,
     createdAt: m.createdAt.toISOString(),
     product: m.product,
