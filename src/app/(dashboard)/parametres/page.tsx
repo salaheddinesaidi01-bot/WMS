@@ -21,6 +21,13 @@ export default async function ParametresPage() {
       vatRate: true,
       defaultShippingFee: true,
       currency: true,
+      requireSupplierOnPurchase: true,
+      requireClientOnSale: true,
+      showFiscalFields: true,
+      profitMode: true,
+      enableClientsModule: true,
+      enableSuppliersModule: true,
+      enablePersonnelModule: true,
     },
   });
 
@@ -39,6 +46,13 @@ export default async function ParametresPage() {
         vatRate: Number(ws.vatRate),
         defaultShippingFee: Number(ws.defaultShippingFee),
         currency: ws.currency,
+        requireSupplierOnPurchase: ws.requireSupplierOnPurchase,
+        requireClientOnSale: ws.requireClientOnSale,
+        showFiscalFields: ws.showFiscalFields,
+        profitMode: ws.profitMode === "CASH" ? "CASH" : "REAL",
+        enableClientsModule: ws.enableClientsModule,
+        enableSuppliersModule: ws.enableSuppliersModule,
+        enablePersonnelModule: ws.enablePersonnelModule,
       }}
     />
   );

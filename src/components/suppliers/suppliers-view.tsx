@@ -30,6 +30,7 @@ export function SuppliersView({
   const [address, setAddress] = useState("");
   const [rc, setRc] = useState("");
   const [nif, setNif] = useState("");
+  const [nis, setNis] = useState("");
 
   const supplierRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -106,6 +107,7 @@ export function SuppliersView({
       setAddress(s.address);
       setRc(s.rc);
       setNif(s.nif);
+      setNis(s.nis ?? "");
     } else {
       setEditingId(undefined);
       setName("");
@@ -113,6 +115,7 @@ export function SuppliersView({
       setAddress("");
       setRc("");
       setNif("");
+      setNis("");
     }
     setModalOpen(true);
   }
@@ -127,6 +130,7 @@ export function SuppliersView({
         address,
         rc,
         nif,
+        nis,
       });
       if (!res.ok) {
         showErpToast("err", res.error ?? "Erreur fournisseur.");
@@ -146,11 +150,8 @@ export function SuppliersView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Gestion des fournisseurs
+            Fournisseurs
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Coordonnées, produits fournis, quantités achetées, prix et suivi des dettes.
-          </p>
         </div>
         <button
           type="button"
@@ -240,9 +241,9 @@ export function SuppliersView({
                       {s.address && (
                         <div className="text-xs text-muted-foreground">{s.address}</div>
                       )}
-                      {(s.rc || s.nif) && (
+                      {(s.rc || s.nif || s.nis) && (
                         <div className="font-mono text-[11px] text-muted-foreground">
-                          {s.rc ? `RC: ${s.rc}` : ""} {s.nif ? `NIF: ${s.nif}` : ""}
+                          {s.rc ? `RC: ${s.rc}` : ""} {s.nif ? `NIF: ${s.nif}` : ""} {s.nis ? `NIS: ${s.nis}` : ""}
                         </div>
                       )}
                       {s.lastPurchaseDate && (
@@ -359,26 +360,40 @@ export function SuppliersView({
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                 />
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                    RC (Registre Commerce)
+                    RC (optionnel)
                   </label>
                   <input
                     type="text"
                     value={rc}
                     onChange={(e) => setRc(e.target.value)}
+                    placeholder="Facultatif"
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                    NIF
+                    NIF (optionnel)
                   </label>
                   <input
                     type="text"
                     value={nif}
                     onChange={(e) => setNif(e.target.value)}
+                    placeholder="Facultatif"
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    NIS (optionnel)
+                  </label>
+                  <input
+                    type="text"
+                    value={nis}
+                    onChange={(e) => setNis(e.target.value)}
+                    placeholder="Facultatif"
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
                   />
                 </div>

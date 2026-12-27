@@ -20,7 +20,9 @@ export interface WarehouseMovementInput {
   /** Si true avec type="OUT", déduit quantityReserved au lieu de quantityAvailable. */
   fromReserved?: boolean;
   orderId?: string | null;
+  purchaseId?: string | null;
   userId?: string | null;
+  reason?: string | null;
   note?: string | null;
 }
 
@@ -150,9 +152,11 @@ export async function applyWarehouseStockMovement(
       warehouseId: input.warehouseId,
       productId: input.productId,
       orderId: input.orderId ?? null,
+      purchaseId: input.purchaseId ?? null,
       userId: input.userId ?? null,
       type: input.type,
       quantity: input.quantity,
+      reason: input.reason?.trim() || "",
       note: input.note?.trim() || null,
     },
   });

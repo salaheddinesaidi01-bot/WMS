@@ -7,6 +7,13 @@ export interface CodShellData {
     name: string;
     storeName: string;
     currency: string;
+    requireSupplierOnPurchase: boolean;
+    requireClientOnSale: boolean;
+    showFiscalFields: boolean;
+    profitMode: string;
+    enableClientsModule: boolean;
+    enableSuppliersModule: boolean;
+    enablePersonnelModule: boolean;
   };
   workspaces: Array<{
     id: string;
@@ -26,7 +33,19 @@ export async function getCodShellData(
     await Promise.all([
       prisma.workspace.findUnique({
         where: { id: workspaceId },
-        select: { id: true, name: true, storeName: true, currency: true },
+        select: {
+          id: true,
+          name: true,
+          storeName: true,
+          currency: true,
+          requireSupplierOnPurchase: true,
+          requireClientOnSale: true,
+          showFiscalFields: true,
+          profitMode: true,
+          enableClientsModule: true,
+          enableSuppliersModule: true,
+          enablePersonnelModule: true,
+        },
       }),
       prisma.membership.findMany({
         where: { userId, isActive: true },
@@ -63,6 +82,13 @@ export async function getCodShellData(
       name: "Mon Espace",
       storeName: "Ma Boutique",
       currency: "DZD",
+      requireSupplierOnPurchase: false,
+      requireClientOnSale: false,
+      showFiscalFields: true,
+      profitMode: "REAL",
+      enableClientsModule: true,
+      enableSuppliersModule: true,
+      enablePersonnelModule: true,
     },
     workspaces: memberships.map((m) => ({
       id: m.workspace.id,

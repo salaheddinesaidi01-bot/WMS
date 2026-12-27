@@ -18,12 +18,15 @@ import {
   AlertCircle,
   X,
   Printer,
+  Wallet,
 } from "lucide-react";
 import type { CourierProvider, OrderStatus } from "@prisma/client";
 import {
   createCodOrder,
+  createClientReturn,
   deleteDraftOrder,
   importOrdersCsv,
+  recordClientOrderPayment,
   transitionOrderStatus,
   type CsvImportSummary,
   type CsvOrderRowInput,
@@ -171,7 +174,7 @@ export function OrdersView({
   const [createOpen, setCreateOpen] = useState(false);
   const [csvOpen, setCsvOpen] = useState(false);
   const [detailOrder, setDetailOrder] = useState<OrderDTO | null>(null);
-  const [printDoc, setPrintDoc] = useState<{ order: OrderDTO; type: "BL" | "FACTURE" } | null>(null);
+  const [printDoc, setPrintDoc] = useState<{ order: OrderDTO; type: "BV" | "BL" | "FACTURE" } | null>(null);
 
   // Create order form state
   const defaultWarehouseId = warehouses.find((w) => w.isDefault)?.id ?? warehouses[0]?.id ?? "";
@@ -191,8 +194,18 @@ export function OrdersView({
   const [suggestedCourier, setSuggestedCourier] = useState<CourierProvider>("YALIDINE");
   const [shippingFee, setShippingFee] = useState("0");
   const [discount, setDiscount] = useState("0");
+  const [discountType, setDiscountType] = useState<"DA" | "PERCENT">("DA");
   const [notes, setNotes] = useState("");
   const [confirmImmediately, setConfirmImmediately] = useState(false);
+  const [paymentMode, setPaymentMode] = useState<"FULL" | "PARTIAL" | "UNPAID">("FULL");
+  const [amountPaidInput, setAmountPaidInput] = useState("0");
+  const [payOrder, setPayOrder] = useState<OrderDTO | null>(null);
+  const [payOrderAmt, setPayOrderAmt] = useState("");
+  const [payOrderAccount, setPayOrderAccount] = useState("Espèces");
+  const [retOrder, setRetOrder] = useState<OrderDTO | null>(null);
+  const [retOrderQtys, setRetOrderQtys] = useState<Record<string, string>>({});
+  const [retOrderReason, setRetOrderReason] = useState("Produit défectueux");
+  const [retOrderAccount, setRetOrderAccount] = useState("Espèces");
   const [orderLines, setOrderLines] = useState<
     Array<{ productId: string; quantity: string; unitPrice: string }>
   >(() => {
@@ -207,6 +220,67 @@ export function OrdersView({
   const [csvFilename, setCsvFilename] = useState("");
   const [csvWarehouseId, setCsvWarehouseId] = useState(defaultWarehouseId);
   const [csvSummary, setCsvSummary] = useState<CsvImportSummary | null>(null);
+
+  function handleClientPaymentSubmit(ev: React.FormEvent) {
+    ev.preventDefault();
+    if (!payOrder) return;
+    startTransition(async () => {
+      const res = await recordClientOrderPayment({
+        orderId: payOrder.id,
+        amount: Number(payOrderAmt) || 0,
+        account: payOrderAccount,
+      });
+      if (!res.ok) {
+        setFeedback({ type: "err", msg: res.error ?? "Erreur d'encaissement." });
+        return;
+      }
+      setPayOrder(null);
+      setFeedback({ type: "ok", msg: `Versement client enregistré sur ${payOrder.orderNumber}.` });
+      router.refresh();
+    });
+  }
+
+  function openClientReturnModal(o: OrderDTO) {
+    setRetOrder(o);
+    const init: Record<string, string> = {};
+    for (const it of o.items) init[it.productId] = "0";
+    setRetOrderQtys(init);
+    setRetOrderReason("Produit défectueux");
+    setRetOrderAccount("Espèces");
+  }
+
+  function handleClientReturnSubmit(ev: React.FormEvent) {
+    ev.preventDefault();
+    if (!retOrder) return;
+    const items = retOrder.items
+      .map((it) => ({
+        productId: it.productId,
+        quantity: Number(retOrderQtys[it.productId]) || 0,
+      }))
+      .filter((x) => x.quantity > 0);
+    if (items.length === 0) {
+      setFeedback({ type: "err", msg: "Indiquez au moins une quantité à retourner." });
+      return;
+    }
+    startTransition(async () => {
+      const res = await createClientReturn({
+        orderId: retOrder.id,
+        reason: retOrderReason,
+        items,
+        refundAccount: retOrderAccount,
+      });
+      if (!res.ok) {
+        setFeedback({ type: "err", msg: res.error ?? "Erreur lors du retour client." });
+        return;
+      }
+      setRetOrder(null);
+      setFeedback({
+        type: "ok",
+        msg: `Avoir client ${res.data?.creditNoteNumber} créé (${formatCurrency(res.data?.totalAmount ?? 0)}) !`,
+      });
+      router.refresh();
+    });
+  }
 
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -252,9 +326,17 @@ export function OrdersView({
     }, 0);
   }, [orderLines]);
 
+  const computedDiscountAmount = useMemo(() => {
+    const raw = Math.max(0, Number(discount) || 0);
+    if (discountType === "PERCENT") {
+      return Math.min(computedSubtotal, Math.round(computedSubtotal * (Math.min(100, raw) / 100)));
+    }
+    return Math.min(computedSubtotal, raw);
+  }, [discount, discountType, computedSubtotal]);
+
   const computedTotalCod = Math.max(
     0,
-    computedSubtotal + (Number(shippingFee) || 0) - (Number(discount) || 0)
+    computedSubtotal + (Number(shippingFee) || 0) - computedDiscountAmount
   );
 
   function handleSelectExistingCustomer(custId: string) {
@@ -302,6 +384,26 @@ export function OrdersView({
     e.preventDefault();
     setFeedback(null);
 
+    const linesSubtotal = orderLines.reduce(
+      (s, l) => s + (Number(l.quantity) || 0) * (Number(l.unitPrice) || 0),
+      0
+    );
+    const rawDisc = Math.max(0, Number(discount) || 0);
+    const discountAmt =
+      discountType === "PERCENT"
+        ? Math.min(linesSubtotal, Math.round(linesSubtotal * (Math.min(100, rawDisc) / 100)))
+        : Math.min(linesSubtotal, rawDisc);
+    const totalDue = Math.max(
+      0,
+      linesSubtotal + (Number(shippingFee) || 0) - discountAmt
+    );
+    const computedAmountPaid =
+      paymentMode === "FULL"
+        ? totalDue
+        : paymentMode === "UNPAID"
+        ? 0
+        : Math.max(0, Math.min(totalDue, Number(amountPaidInput) || 0));
+
     startTransition(async () => {
       const res = await createCodOrder({
         customerName,
@@ -316,9 +418,10 @@ export function OrdersView({
         warehouseId: warehouseId || null,
         suggestedCourier,
         shippingFee: Number(shippingFee) || 0,
-        discount: Number(discount) || 0,
+        discount: discountAmt,
         notes,
         confirmImmediately,
+        amountPaid: computedAmountPaid,
         items: orderLines.map((l) => ({
           productId: l.productId,
           quantity: Number(l.quantity) || 0,
@@ -493,9 +596,6 @@ export function OrdersView({
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Ventes
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Gestion des ventes multi-produits, impression BL &amp; Facture, et synchronisation stock / finance.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -718,7 +818,24 @@ export function OrdersView({
                       </div>
                     </td>
                     <td className="px-4 py-3 font-mono font-semibold text-foreground">
-                      {formatCurrency(order.totalCOD)}
+                      <div>{formatCurrency(order.totalCOD)}</div>
+                      {order.returnedAmount > 0 && (
+                        <div className="text-[11px] font-medium text-amber-600">
+                          Avoir : -{formatCurrency(order.returnedAmount)}
+                        </div>
+                      )}
+                      {(() => {
+                        const net = Math.max(0, order.totalCOD - order.returnedAmount);
+                        const rem = Math.max(0, net - order.amountPaid);
+                        if (rem > 0 && !["CANCELLED", "RETURNED"].includes(order.status)) {
+                          return (
+                            <div className="text-[11px] font-semibold text-rose-600">
+                              Dette : {formatCurrency(rem)}
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -731,6 +848,28 @@ export function OrdersView({
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1.5">
+                        {(() => {
+                          const net = Math.max(0, order.totalCOD - order.returnedAmount);
+                          const rem = Math.max(0, net - order.amountPaid);
+                          if (rem > 0 && !["CANCELLED", "RETURNED"].includes(order.status)) {
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPayOrder(order);
+                                  setPayOrderAmt(String(rem));
+                                  setPayOrderAccount("Espèces");
+                                }}
+                                title="Encaisser la dette client"
+                                className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                              >
+                                <Wallet className="h-3.5 w-3.5" />
+                                Encaisser
+                              </button>
+                            );
+                          }
+                          return null;
+                        })()}
                         {(order.status === "NEW" || order.status === "CALLBACK") && (
                           <button
                             type="button"
@@ -759,6 +898,14 @@ export function OrdersView({
 
                         <button
                           type="button"
+                          onClick={() => setPrintDoc({ order, type: "BV" })}
+                          title="Imprimer Bon de Vente"
+                          className="rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                        >
+                          BV
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setPrintDoc({ order, type: "BL" })}
                           title="Imprimer Bon de Livraison"
                           className="rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
@@ -773,6 +920,18 @@ export function OrdersView({
                         >
                           Facture
                         </button>
+
+                        {["CONFIRMED", "PREPARED", "SHIPPED", "DELIVERED"].includes(order.status) && (
+                          <button
+                            type="button"
+                            onClick={() => openClientReturnModal(order)}
+                            title="Retour produit / Créer un Avoir client"
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Avoir
+                          </button>
+                        )}
 
                         {(order.status === "SHIPPED" || order.status === "DELIVERED") && (
                           <button
@@ -1179,15 +1338,31 @@ export function OrdersView({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                    Remise (DZD)
+                    Remise ({discountType === "PERCENT" ? "%" : "DZD"})
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={discount}
-                    onChange={(e) => setDiscount(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
-                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      max={discountType === "PERCENT" ? "100" : undefined}
+                      value={discount}
+                      onChange={(e) => setDiscount(e.target.value)}
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+                    />
+                    <select
+                      value={discountType}
+                      onChange={(e) => setDiscountType(e.target.value as "DA" | "PERCENT")}
+                      className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-medium text-foreground"
+                    >
+                      <option value="DA">DA</option>
+                      <option value="PERCENT">%</option>
+                    </select>
+                  </div>
+                  {computedDiscountAmount > 0 && (
+                    <p className="mt-1 text-[11px] text-amber-600 font-medium">
+                      −{formatCurrency(computedDiscountAmount)}
+                    </p>
+                  )}
                 </div>
                 <div className="rounded-lg border border-primary/30 bg-primary/10 px-3 py-2">
                   <div className="text-[11px] font-medium text-muted-foreground">
@@ -1210,6 +1385,57 @@ export function OrdersView({
                   placeholder="Instructions client ou livreur..."
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                 />
+              </div>
+
+              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground">Règlement client</span>
+                  <div className="inline-flex gap-1 rounded-lg border border-border bg-card p-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMode("FULL")}
+                      className={`rounded-md px-2.5 py-1 font-medium ${paymentMode === "FULL" ? "bg-emerald-600 text-white" : "text-muted-foreground"}`}
+                    >
+                      Payé comptant
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMode("PARTIAL")}
+                      className={`rounded-md px-2.5 py-1 font-medium ${paymentMode === "PARTIAL" ? "bg-amber-600 text-white" : "text-muted-foreground"}`}
+                    >
+                      Partiel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentMode("UNPAID");
+                        setAmountPaidInput("0");
+                      }}
+                      className={`rounded-md px-2.5 py-1 font-medium ${paymentMode === "UNPAID" ? "bg-rose-600 text-white" : "text-muted-foreground"}`}
+                    >
+                      À crédit (Dette)
+                    </button>
+                  </div>
+                </div>
+                {paymentMode === "PARTIAL" && (
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                      Montant encaissé maintenant (DA)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={amountPaidInput}
+                      onChange={(e) => setAmountPaidInput(e.target.value)}
+                      className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-mono text-foreground"
+                    />
+                  </div>
+                )}
+                {paymentMode !== "FULL" && (
+                  <p className="text-[11px] font-medium text-rose-600">
+                    Le reste à payer sera enregistré en <strong>Dette client (Créance)</strong> dans Ventes et Gestion financière.
+                  </p>
+                )}
               </div>
 
               <label className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
@@ -1497,13 +1723,132 @@ export function OrdersView({
         </div>
       )}
 
-      {/* Printable BL / Facture Modal */}
+      {/* Printable BV / BL / Facture Modal */}
       {printDoc && (() => {
         const isInvoice = printDoc.type === "FACTURE";
+        const isBV = printDoc.type === "BV";
+        const showPrices = isInvoice || isBV;
         const ord = printDoc.order;
-        const docNum = ord.orderNumber.replace("CMD-", isInvoice ? "FAC-" : "BL-");
-        const tvaAmount = isInvoice ? Math.round((ord.subtotal * companyInfo.vatRate) / 100) : 0;
+        const docNum = ord.orderNumber.replace(/^(CMD|VTE)-/, isInvoice ? "FAC-" : isBV ? "BV-" : "BL-");
+        const docTitle = isInvoice ? "FACTURE" : isBV ? "BON DE VENTE" : "BON DE LIVRAISON";
+        const tvaAmount = isInvoice ? Math.round(((ord.subtotal - ord.discount) * companyInfo.vatRate) / 100) : 0;
         const totalTTC = ord.subtotal + ord.shippingFee - ord.discount + tvaAmount;
+        const netDue = Math.max(0, ord.totalCOD - ord.returnedAmount);
+        const rem = Math.max(0, netDue - ord.amountPaid);
+
+        const switcherButtons = (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 print:hidden">
+            <div className="flex gap-1">
+              <button
+                type="button"
+                onClick={() => setPrintDoc({ order: ord, type: "BV" })}
+                className={`rounded border px-2.5 py-1 text-[11px] font-medium ${isBV ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700"}`}
+              >
+                BV
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintDoc({ order: ord, type: "BL" })}
+                className={`rounded border px-2.5 py-1 text-[11px] font-medium ${!isInvoice && !isBV ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700"}`}
+              >
+                BL
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintDoc({ order: ord, type: "FACTURE" })}
+                className={`rounded border px-2.5 py-1 text-[11px] font-medium ${isInvoice ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700"}`}
+              >
+                Facture
+              </button>
+            </div>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPrintDoc(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1 text-[11px] text-slate-700"
+              >
+                Fermer
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="rounded-lg bg-teal-700 px-3 py-1 text-[11px] font-semibold text-white"
+              >
+                Imprimer
+              </button>
+            </div>
+          </div>
+        );
+
+        if (isBV) {
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm print:static print:bg-white print:p-0">
+              <div className="max-h-[92vh] w-full max-w-[300px] space-y-3 overflow-y-auto rounded-xl border border-border bg-white p-4 font-mono text-xs text-slate-900 shadow-2xl print:max-h-none print:w-[80mm] print:max-w-[80mm] print:border-0 print:p-2 print:shadow-none">
+                <div className="border-b border-dashed border-slate-400 pb-2 text-center">
+                  {companyInfo.logoDataUrl && (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={companyInfo.logoDataUrl}
+                      alt={companyInfo.storeName}
+                      className="mx-auto mb-1 h-10 w-auto object-contain"
+                    />
+                  )}
+                  <div className="text-sm font-bold uppercase tracking-wide text-slate-900">
+                    {companyInfo.storeName}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-slate-500">
+                    {docNum} • {formatDateTime(ord.createdAt)}
+                  </div>
+                </div>
+
+                <div className="space-y-0.5">
+                  {ord.items.map((it) => (
+                    <div key={it.id} className="border-b border-dotted border-slate-300 py-1">
+                      <div className="font-semibold text-slate-900">{it.title}</div>
+                      <div className="mt-0.5 flex justify-between text-[11px] text-slate-600">
+                        <span>{it.quantity} × {formatCurrency(it.unitPrice)}</span>
+                        <span className="font-bold text-slate-900">{formatCurrency(it.totalLine)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-1 border-t border-dashed border-slate-400 pt-2">
+                  {ord.discount > 0 && (
+                    <>
+                      <div className="flex justify-between text-[11px] text-slate-600">
+                        <span>Sous-total</span>
+                        <span>{formatCurrency(ord.subtotal)}</span>
+                      </div>
+                      <div className="flex justify-between text-[11px] text-amber-700">
+                        <span>Remise</span>
+                        <span>-{formatCurrency(ord.discount)}</span>
+                      </div>
+                    </>
+                  )}
+                  <div className="flex justify-between pt-0.5 text-sm font-bold text-slate-900">
+                    <span>TOTAL</span>
+                    <span>{formatCurrency(ord.totalCOD)}</span>
+                  </div>
+                  {rem > 0 && (
+                    <>
+                      <div className="flex justify-between text-[11px] text-emerald-700">
+                        <span>Payé</span>
+                        <span>{formatCurrency(ord.amountPaid)}</span>
+                      </div>
+                      <div className="flex justify-between text-[11px] text-rose-700">
+                        <span>Reste</span>
+                        <span>{formatCurrency(rem)}</span>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {switcherButtons}
+              </div>
+            </div>
+          );
+        }
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm print:static print:bg-white print:p-0">
@@ -1536,7 +1881,7 @@ export function OrdersView({
                 </div>
                 <div className="text-right">
                   <span className="inline-block rounded bg-slate-900 px-2.5 py-1 text-xs font-bold text-white">
-                    {isInvoice ? "FACTURE" : "BON DE LIVRAISON"}
+                    {docTitle}
                   </span>
                   <div className="mt-1 font-mono text-sm font-bold text-slate-900">{docNum}</div>
                   <div className="text-xs text-slate-500">Date : {formatDateTime(ord.createdAt)}</div>
@@ -1544,7 +1889,7 @@ export function OrdersView({
               </div>
 
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs space-y-1">
-                <div className="font-semibold uppercase text-slate-500">Client / Destinataire</div>
+                <div className="font-semibold uppercase text-slate-500">Client</div>
                 <div className="text-sm font-bold text-slate-900">{ord.customerName}</div>
                 <div className="text-slate-700">
                   Tél : <span className="font-mono">{ord.customerPhone}</span> • {ord.wilayaCode} - {ord.wilayaName}
@@ -1567,7 +1912,7 @@ export function OrdersView({
                   <tr>
                     <th className="py-2">Désignation</th>
                     <th className="py-2 text-right">Qté</th>
-                    {isInvoice && (
+                    {showPrices && (
                       <>
                         <th className="py-2 text-right">PU HT</th>
                         <th className="py-2 text-right">Total HT</th>
@@ -1583,7 +1928,7 @@ export function OrdersView({
                         <div className="text-[11px] text-slate-500">{it.productSku}</div>
                       </td>
                       <td className="py-2 text-right font-mono">{it.quantity}</td>
-                      {isInvoice && (
+                      {showPrices && (
                         <>
                           <td className="py-2 text-right font-mono">{formatCurrency(it.unitPrice)}</td>
                           <td className="py-2 text-right font-mono font-semibold">{formatCurrency(it.totalLine)}</td>
@@ -1606,7 +1951,7 @@ export function OrdersView({
                   </div>
                 )}
                 {ord.discount > 0 && (
-                  <div className="flex w-64 justify-between text-slate-600">
+                  <div className="flex w-64 justify-between text-amber-700">
                     <span>Remise</span>
                     <span className="font-mono">-{formatCurrency(ord.discount)}</span>
                   </div>
@@ -1618,57 +1963,179 @@ export function OrdersView({
                   </div>
                 )}
                 <div className="flex w-64 justify-between border-t border-slate-300 pt-2 text-sm font-bold text-slate-900">
-                  <span>{isInvoice ? "Total TTC" : "Total à encaisser"}</span>
+                  <span>{isInvoice ? "Total TTC" : "Total net"}</span>
                   <span className="font-mono">{formatCurrency(isInvoice ? totalTTC : ord.totalCOD)}</span>
                 </div>
               </div>
 
-              {!isInvoice && (
-                <div className="grid grid-cols-2 gap-4 pt-4 text-xs text-slate-500">
-                  <div className="h-16 rounded border border-dashed border-slate-300 p-3">Visa Magasinier / Expéditeur :</div>
-                  <div className="h-16 rounded border border-dashed border-slate-300 p-3">Signature Client à la réception :</div>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between border-t border-slate-200 pt-4 print:hidden">
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPrintDoc({ order: ord, type: "BL" })}
-                    className={`rounded border px-3 py-1.5 text-xs font-medium ${!isInvoice ? "bg-slate-900 text-white" : "border-slate-300 text-slate-700"}`}
-                  >
-                    Aperçu BL
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPrintDoc({ order: ord, type: "FACTURE" })}
-                    className={`rounded border px-3 py-1.5 text-xs font-medium ${isInvoice ? "bg-slate-900 text-white" : "border-slate-300 text-slate-700"}`}
-                  >
-                    Aperçu Facture
-                  </button>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPrintDoc(null)}
-                    className="rounded-lg border border-slate-300 px-4 py-2 text-xs text-slate-700 hover:bg-slate-100"
-                  >
-                    Fermer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    Imprimer / PDF
-                  </button>
-                </div>
-              </div>
+              {switcherButtons}
             </div>
           </div>
         );
       })()}
+
+      {/* Modal Encaisser Dette Client */}
+      {payOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-card p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <h2 className="text-base font-bold text-foreground">
+                Encaisser dette — {payOrder.orderNumber}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPayOrder(null)}
+                className="rounded-lg p-1 text-muted-foreground hover:bg-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Client : <strong>{payOrder.customerName}</strong> ({payOrder.customerPhone})
+            </p>
+            <form onSubmit={handleClientPaymentSubmit} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Montant encaissé (DA) *
+                </label>
+                <input
+                  required
+                  type="number"
+                  min="1"
+                  value={payOrderAmt}
+                  onChange={(e) => setPayOrderAmt(e.target.value)}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Compte
+                </label>
+                <select
+                  value={payOrderAccount}
+                  onChange={(e) => setPayOrderAccount(e.target.value)}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                >
+                  <option value="Espèces">Espèces</option>
+                  <option value="CCP / BaridiMob">CCP / BaridiMob</option>
+                  <option value="Banque">Banque</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPayOrder(null)}
+                  className="rounded-lg border border-border px-4 py-2 text-xs font-medium hover:bg-muted"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={isPending}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  {isPending ? "Encaissement..." : "Confirmer l'encaissement"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Retour Client (Avoir) */}
+      {retOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-border bg-card p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <h2 className="text-base font-bold text-foreground">
+                Retour client (Avoir) — {retOrder.orderNumber}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setRetOrder(null)}
+                className="rounded-lg p-1 text-muted-foreground hover:bg-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Génère un <strong>Avoir client</strong>, réintègre les quantités en stock et réduit la dette client (ou rembourse si déjà payé).
+            </p>
+            <form onSubmit={handleClientReturnSubmit} className="space-y-3">
+              <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-border p-3">
+                {retOrder.items.map((it) => (
+                  <div key={it.productId} className="flex items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-foreground">{it.title}</div>
+                      <div className="text-muted-foreground">
+                        Vendu : {it.quantity} × {formatCurrency(it.unitPrice)}
+                      </div>
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      max={it.quantity}
+                      value={retOrderQtys[it.productId] ?? "0"}
+                      onChange={(e) =>
+                        setRetOrderQtys((prev) => ({ ...prev, [it.productId]: e.target.value }))
+                      }
+                      className="w-20 rounded-md border border-border bg-background px-2 py-1 text-right font-mono text-sm"
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Motif du retour *
+                  </label>
+                  <select
+                    value={retOrderReason}
+                    onChange={(e) => setRetOrderReason(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  >
+                    <option value="Produit défectueux">Produit défectueux</option>
+                    <option value="Erreur de commande">Erreur de commande</option>
+                    <option value="Client absent / Refus">Client absent / Refus</option>
+                    <option value="Endommagé">Endommagé</option>
+                    <option value="Autre">Autre</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Compte (si remboursement)
+                  </label>
+                  <select
+                    value={retOrderAccount}
+                    onChange={(e) => setRetOrderAccount(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  >
+                    <option value="Espèces">Espèces</option>
+                    <option value="CCP / BaridiMob">CCP / BaridiMob</option>
+                    <option value="Banque">Banque</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRetOrder(null)}
+                  className="rounded-lg border border-border px-4 py-2 text-xs font-medium hover:bg-muted"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={isPending}
+                  className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+                >
+                  {isPending ? "Enregistrement..." : "Valider l'avoir client"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

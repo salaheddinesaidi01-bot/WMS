@@ -31,6 +31,13 @@ const signupSchema = z.object({
     .string()
     .min(6, "Le mot de passe doit contenir au moins 6 caractères.")
     .max(100),
+  requireSupplierOnPurchase: z.boolean().optional(),
+  requireClientOnSale: z.boolean().optional(),
+  showFiscalFields: z.boolean().optional(),
+  profitMode: z.enum(["REAL", "CASH"]).optional(),
+  enableClientsModule: z.boolean().optional(),
+  enableSuppliersModule: z.boolean().optional(),
+  enablePersonnelModule: z.boolean().optional(),
 });
 
 function slugify(value: string): string {
@@ -88,6 +95,13 @@ export async function POST(request: Request) {
           currency: data.currency.toUpperCase(),
           phone: data.phone ?? "",
           email,
+          requireSupplierOnPurchase: data.requireSupplierOnPurchase ?? false,
+          requireClientOnSale: data.requireClientOnSale ?? false,
+          showFiscalFields: data.showFiscalFields ?? true,
+          profitMode: data.profitMode ?? "REAL",
+          enableClientsModule: data.enableClientsModule ?? true,
+          enableSuppliersModule: data.enableSuppliersModule ?? true,
+          enablePersonnelModule: data.enablePersonnelModule ?? true,
         },
       });
 

@@ -8,6 +8,7 @@ export interface SupplierDTO {
   address: string;
   rc: string;
   nif: string;
+  nis: string;
 }
 
 export interface PurchaseItemDTO {
@@ -32,6 +33,7 @@ export interface PurchaseDTO {
   paymentStatus: PurchasePaymentStatus;
   totalAmount: number;
   amountPaid: number;
+  returnedAmount: number;
   stockAdded: boolean;
   notes: string | null;
   createdAt: string;
@@ -51,6 +53,7 @@ export async function getSuppliers(workspaceId: string): Promise<SupplierDTO[]> 
     address: s.address,
     rc: s.rc,
     nif: s.nif,
+    nis: s.nis,
   }));
 }
 
@@ -80,6 +83,7 @@ export async function getPurchases(workspaceId: string): Promise<PurchaseDTO[]> 
     paymentStatus: row.paymentStatus,
     totalAmount: Number(row.totalAmount),
     amountPaid: Number(row.amountPaid),
+    returnedAmount: Number(row.returnedAmount),
     stockAdded: row.stockAdded,
     notes: row.notes,
     createdAt: row.createdAt.toISOString(),

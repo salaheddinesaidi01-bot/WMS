@@ -80,7 +80,11 @@ export default async function CodDashboardPage() {
       prisma.order.findMany({
         where: { workspaceId: wsId },
         orderBy: { createdAt: "desc" },
-        include: { items: { select: { id: true } } },
+        include: {
+          items: {
+            select: { id: true, productId: true, quantity: true, title: true, totalLine: true },
+          },
+        },
       }),
       prisma.warehouseStock.findMany({
         where: { product: { workspaceId: wsId, isActive: true } },
@@ -319,6 +323,155 @@ export default async function CodDashboardPage() {
           }))}
         currency={currency}
       />
+
+      {/* Graphiques : Évolution des ventes (6 mois) & Top 5 produits */}
+      {(() => {
+        const months: Array<{ mk: string; label: string; ventes: number; isCurrent: boolean }> = [];
+        for (let i = 5; i >= 0; i--) {
+          const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+          const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+          const raw = new Intl.DateTimeFormat("fr-FR", { month: "short" })
+            .format(d)
+            .replace(".", "");
+          const label = raw.charAt(0).toUpperCase() + raw.slice(1);
+          const m = finance.monthlySummary.find((x) => x.monthKey === mk);
+          months.push({
+            mk,
+            label,
+            ventes: m?.ventes ?? 0,
+            isCurrent: i === 0,
+          });
+        }
+        const total6m = months.reduce((s, m) => s + m.ventes, 0);
+        const maxBar = Math.max(1, ...months.map((m) => m.ventes));
+        const fmtShort = (v: number) =>
+          v >= 1_000_000
+            ? `${(v / 1_000_000).toFixed(1)}M`
+            : v >= 1_000
+            ? `${(v / 1_000).toFixed(v >= 10_000 ? 0 : 1)}k`
+            : String(Math.round(v));
+
+        const prodSales = new Map<string, { title: string; qty: number; rev: number }>();
+        for (const o of orders) {
+          if (o.status === "CANCELLED" || o.status === "RETURNED") continue;
+          for (const it of o.items) {
+            const prev = prodSales.get(it.productId) ?? { title: it.title, qty: 0, rev: 0 };
+            prev.qty += it.quantity;
+            prev.rev += Number(it.totalLine);
+            prodSales.set(it.productId, prev);
+          }
+        }
+        const topProds = Array.from(prodSales.values())
+          .sort((a, b) => b.qty - a.qty)
+          .slice(0, 5);
+        const maxQty = Math.max(1, ...topProds.map((p) => p.qty));
+
+        return (
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-3">
+            <Card className="flex flex-col lg:col-span-2">
+              <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+                <CardTitle className="text-sm font-semibold">
+                  Évolution des ventes (6 mois)
+                </CardTitle>
+                <span className="rounded-md border border-border bg-muted px-2.5 py-1 font-mono text-xs font-semibold text-primary">
+                  {formatCurrency(total6m, currency)}
+                </span>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col justify-end gap-2">
+                <div className="relative grid h-44 grid-cols-6 items-end gap-2 border-b border-border pt-6 sm:gap-4">
+                  <div className="pointer-events-none absolute inset-x-0 top-6 border-t border-dashed border-border/70" />
+                  <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-border/70" />
+                  {months.map((m) => {
+                    const pct = m.ventes > 0 ? Math.max(8, Math.round((m.ventes / maxBar) * 100)) : 2;
+                    return (
+                      <div
+                        key={m.mk}
+                        className="relative z-10 flex h-full flex-col items-center justify-end gap-1.5"
+                      >
+                        <span
+                          className={`font-mono text-[10px] font-semibold ${
+                            m.ventes > 0 ? "text-foreground" : "text-muted-foreground"
+                          }`}
+                        >
+                          {m.ventes > 0 ? fmtShort(m.ventes) : "0"}
+                        </span>
+                        <div className="flex h-28 w-full items-end justify-center">
+                          <div
+                            title={`${m.label} : ${formatCurrency(m.ventes, currency)}`}
+                            style={{ height: `${pct}%` }}
+                            className={`w-7 rounded-t-md transition-all sm:w-10 ${
+                              m.ventes > 0
+                                ? m.isCurrent
+                                  ? "bg-primary"
+                                  : "bg-primary/70 hover:bg-primary"
+                                : "bg-border/60"
+                            }`}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-6 gap-2 text-center sm:gap-4">
+                  {months.map((m) => (
+                    <span
+                      key={m.mk}
+                      className={`text-[11px] ${
+                        m.isCurrent ? "font-bold text-foreground" : "font-medium text-muted-foreground"
+                      }`}
+                    >
+                      {m.label}
+                    </span>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="flex flex-col">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-sm font-semibold">
+                  Top 5 produits
+                </CardTitle>
+                <Link
+                  href="/stock"
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  Stock
+                </Link>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col justify-center">
+                {topProds.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-muted-foreground">
+                    Aucune vente pour le moment.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {topProds.map((tp, idx) => (
+                      <div key={tp.title} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="truncate font-medium text-foreground">
+                            <span className="mr-1 text-muted-foreground">{idx + 1}.</span>
+                            {tp.title}
+                          </span>
+                          <span className="shrink-0 font-mono font-semibold text-foreground">
+                            {tp.qty} u
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div
+                            style={{ width: `${Math.round((tp.qty / maxQty) * 100)}%` }}
+                            className="h-full rounded-full bg-primary"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        );
+      })()}
 
       {personnel.dueSummary.dueCount > 0 && (
         <Card className="border-amber-300 bg-amber-50/60">

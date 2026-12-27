@@ -179,6 +179,7 @@ const manualMovementSchema = z.object({
   productId: z.string().min(1, "Sélectionnez un produit."),
   type: z.enum(["IN", "OUT", "ADJUSTMENT"]),
   quantity: z.coerce.number().int("La quantité doit être un entier."),
+  reason: z.string().trim().min(2, "Le motif est obligatoire (ex: Casse, Erreur, Perte...).").max(100),
   note: z.string().trim().max(300).optional().or(z.literal("")),
 });
 
@@ -206,7 +207,8 @@ export async function createManualStockMovement(
         type: d.type,
         quantity: d.quantity,
         userId: session.sub,
-        note: d.note || "Mouvement manuel",
+        reason: d.reason,
+        note: d.note || d.reason,
       });
     });
 

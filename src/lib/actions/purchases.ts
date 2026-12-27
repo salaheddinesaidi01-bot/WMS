@@ -550,6 +550,7 @@ export async function saveSupplier(input: {
   address?: string;
   rc?: string;
   nif?: string;
+  nis?: string;
 }): Promise<ActionResult<{ id: string }>> {
   const session = await requireSession();
   const name = input.name.trim();
@@ -568,6 +569,7 @@ export async function saveSupplier(input: {
           address: input.address?.trim() ?? "",
           rc: input.rc?.trim() ?? "",
           nif: input.nif?.trim() ?? "",
+          nis: input.nis?.trim() ?? "",
         },
       });
       revalidatePurchasePaths();
@@ -586,6 +588,7 @@ export async function saveSupplier(input: {
         address: input.address?.trim() ?? "",
         rc: input.rc?.trim() ?? "",
         nif: input.nif?.trim() ?? "",
+        nis: input.nis?.trim() ?? "",
       },
       create: {
         workspaceId: session.workspaceId,
@@ -594,6 +597,7 @@ export async function saveSupplier(input: {
         address: input.address?.trim() ?? "",
         rc: input.rc?.trim() ?? "",
         nif: input.nif?.trim() ?? "",
+        nis: input.nis?.trim() ?? "",
       },
       select: { id: true },
     });
@@ -604,6 +608,171 @@ export async function saveSupplier(input: {
     return {
       ok: false,
       error: err instanceof Error ? err.message : "Impossible d'enregistrer le fournisseur.",
+    };
+  }
+}
+
+export async function createSupplierReturn(input: {
+  purchaseId: string;
+  reason: string;
+  items: { productId: string; quantity: number }[];
+  refundAccount?: string;
+}): Promise<ActionResult<{ creditNoteNumber: string; totalAmount: number }>> {
+  const session = await requireSession();
+  const reason = input.reason.trim() || "Retour fournisseur";
+  const validItems = input.items.filter(
+    (i) => i.productId && Number.isInteger(Number(i.quantity)) && Number(i.quantity) > 0
+  );
+  if (validItems.length === 0) {
+    return { ok: false, error: "Sélectionnez au moins un produit à retourner au fournisseur." };
+  }
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const purchase = await tx.purchase.findFirst({
+        where: { id: input.purchaseId, workspaceId: session.workspaceId },
+        include: { items: true },
+      });
+      if (!purchase) {
+        throw new CodStockError("Achat introuvable.");
+      }
+      if (purchase.status === "CANCELLED") {
+        throw new CodStockError("Impossible de faire un retour sur un achat annulé.");
+      }
+
+      const warehouseId = await resolveDefaultWarehouseId(
+        tx,
+        session.workspaceId,
+        purchase.warehouseId
+      );
+      const itemMap = new Map(purchase.items.map((i) => [i.productId, i]));
+
+      let returnTotal = 0;
+      const returnLines: {
+        productId: string;
+        title: string;
+        quantity: number;
+        unitPrice: number;
+        totalLine: number;
+      }[] = [];
+
+      for (const req of validItems) {
+        const line = itemMap.get(req.productId);
+        if (!line) {
+          throw new CodStockError("Produit absent de cet achat.");
+        }
+        const qty = Number(req.quantity);
+        if (qty > line.quantity) {
+          throw new CodStockError(
+            `Quantité retournée (${qty}) supérieure à la quantité achetée (${line.quantity}) pour « ${line.title} ».`
+          );
+        }
+
+        const unitCost = Number(line.unitCost);
+        const totalLine = qty * unitCost;
+        returnTotal += totalLine;
+        returnLines.push({
+          productId: line.productId,
+          title: line.title,
+          quantity: qty,
+          unitPrice: unitCost,
+          totalLine,
+        });
+
+        await applyWarehouseStockMovement(tx, {
+          workspaceId: session.workspaceId,
+          warehouseId,
+          productId: line.productId,
+          type: "OUT",
+          quantity: qty,
+          purchaseId: purchase.id,
+          userId: session.sub,
+          reason: `Retour fournisseur (${reason})`,
+          note: `Avoir fournisseur sur ${purchase.purchaseNumber} — ${reason}`,
+        });
+      }
+
+      const year = new Date().getFullYear();
+      const count = await tx.creditNote.count({
+        where: { workspaceId: session.workspaceId, partyType: "SUPPLIER" },
+      });
+      const creditNoteNumber = `AV-FRN-${year}-${String(count + 1).padStart(4, "0")}`;
+
+      await tx.creditNote.create({
+        data: {
+          workspaceId: session.workspaceId,
+          number: creditNoteNumber,
+          partyType: "SUPPLIER",
+          purchaseId: purchase.id,
+          partyName: purchase.supplierName,
+          partyPhone: purchase.supplierPhone,
+          reason,
+          totalAmount: returnTotal,
+          items: returnLines,
+        },
+      });
+
+      const prevReturned = Number(purchase.returnedAmount);
+      const nextReturned = prevReturned + returnTotal;
+      const netTotal = Math.max(0, Number(purchase.totalAmount) - nextReturned);
+      const prevPaid = Number(purchase.amountPaid);
+      const nextPaid = Math.min(prevPaid, netTotal);
+      const nextPaymentStatus: PurchasePaymentStatus =
+        nextPaid >= netTotal ? "PAID" : nextPaid > 0 ? "PARTIAL" : "UNPAID";
+
+      await tx.purchase.update({
+        where: { id: purchase.id },
+        data: {
+          returnedAmount: nextReturned,
+          amountPaid: nextPaid,
+          paymentStatus: nextPaymentStatus,
+        },
+      });
+
+      await tx.codLedgerEntry.create({
+        data: {
+          workspaceId: session.workspaceId,
+          purchaseId: purchase.id,
+          type: "SALE",
+          direction: "CREDIT",
+          category: "Avoirs & Retours fournisseurs",
+          account: input.refundAccount || "Espèces",
+          reference: creditNoteNumber,
+          amount: returnTotal,
+          cogs: 0,
+          entryDate: new Date(),
+          note: `Avoir fournisseur ${creditNoteNumber} (${purchase.purchaseNumber}) — ${reason}`,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          workspaceId: session.workspaceId,
+          userId: session.sub,
+          action: "SUPPLIER_RETURN_CREATED",
+          entityType: "CreditNote",
+          entityId: purchase.id,
+          afterData: {
+            creditNoteNumber,
+            purchaseNumber: purchase.purchaseNumber,
+            returnTotal,
+            reason,
+          },
+        },
+      });
+
+      return { creditNoteNumber, totalAmount: returnTotal };
+    });
+
+    revalidatePurchasePaths();
+    return { ok: true, data: result };
+  } catch (err) {
+    if (err instanceof CodStockError) {
+      return { ok: false, error: err.message };
+    }
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erreur lors du retour fournisseur.",
     };
   }
 }

@@ -6,6 +6,7 @@ import { CheckCircle2, AlertCircle, Save, Upload, Trash2 } from "lucide-react";
 import { updateWorkspaceSettings } from "@/lib/actions/settings";
 import { ThemeSwitcher } from "@/components/layout/theme-switcher";
 import { showErpToast } from "@/components/ui/erp-toast";
+import { ERP_PROFILES, type ErpProfitMode, type ErpProfileKey } from "@/lib/erp-config";
 
 interface SettingsViewProps {
   initial: {
@@ -21,6 +22,13 @@ interface SettingsViewProps {
     vatRate: number;
     defaultShippingFee: number;
     currency: string;
+    requireSupplierOnPurchase: boolean;
+    requireClientOnSale: boolean;
+    showFiscalFields: boolean;
+    profitMode: ErpProfitMode;
+    enableClientsModule: boolean;
+    enableSuppliersModule: boolean;
+    enablePersonnelModule: boolean;
   };
 }
 
@@ -38,10 +46,38 @@ export function SettingsView({ initial }: SettingsViewProps) {
   const [ai, setAi] = useState(initial.ai);
   const [logoDataUrl, setLogoDataUrl] = useState(initial.logoDataUrl);
   const [vatRate, setVatRate] = useState(String(initial.vatRate));
+  const [requireSupplierOnPurchase, setRequireSupplierOnPurchase] = useState(
+    initial.requireSupplierOnPurchase
+  );
+  const [requireClientOnSale, setRequireClientOnSale] = useState(
+    initial.requireClientOnSale
+  );
+  const [showFiscalFields, setShowFiscalFields] = useState(initial.showFiscalFields);
+  const [profitMode, setProfitMode] = useState<ErpProfitMode>(initial.profitMode);
+  const [enableClientsModule, setEnableClientsModule] = useState(
+    initial.enableClientsModule
+  );
+  const [enableSuppliersModule, setEnableSuppliersModule] = useState(
+    initial.enableSuppliersModule
+  );
+  const [enablePersonnelModule, setEnablePersonnelModule] = useState(
+    initial.enablePersonnelModule
+  );
   const [feedback, setFeedback] = useState<{
     type: "ok" | "err";
     msg: string;
   } | null>(null);
+
+  function applyProfile(key: ErpProfileKey) {
+    const c = ERP_PROFILES[key].config;
+    setRequireSupplierOnPurchase(c.requireSupplierOnPurchase);
+    setRequireClientOnSale(c.requireClientOnSale);
+    setShowFiscalFields(c.showFiscalFields);
+    setProfitMode(c.profitMode);
+    setEnableClientsModule(c.enableClientsModule);
+    setEnableSuppliersModule(c.enableSuppliersModule);
+    setEnablePersonnelModule(c.enablePersonnelModule);
+  }
 
   useEffect(() => {
     if (feedback) showErpToast(feedback.type, feedback.msg);
@@ -79,6 +115,13 @@ export function SettingsView({ initial }: SettingsViewProps) {
         logoDataUrl,
         vatRate: Number(vatRate),
         defaultShippingFee: 0,
+        requireSupplierOnPurchase,
+        requireClientOnSale,
+        showFiscalFields,
+        profitMode,
+        enableClientsModule,
+        enableSuppliersModule,
+        enablePersonnelModule,
       });
       if (!res.ok) {
         setFeedback({ type: "err", msg: res.error ?? "Erreur." });
@@ -95,9 +138,6 @@ export function SettingsView({ initial }: SettingsViewProps) {
         <h1 className="text-2xl font-bold tracking-tight text-foreground">
           Paramètres
         </h1>
-        <p className="text-sm text-muted-foreground">
-          Apparence de l&apos;ERP, logo pour les BL/Factures et champs fiscaux de l&apos;entreprise.
-        </p>
       </div>
 
       {feedback && (
@@ -309,6 +349,101 @@ export function SettingsView({ initial }: SettingsViewProps) {
                 className="w-full rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
               />
             </div>
+          </div>
+        </div>
+
+        {/* Modes de travail flexibles */}
+        <div className="space-y-4 border-t border-border pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-foreground">Modes de travail</h2>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => applyProfile("SOLO")}
+                className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
+              >
+                Profil Micro-boutique / Solo
+              </button>
+              <button
+                type="button"
+                onClick={() => applyProfile("PME")}
+                className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
+              >
+                Profil PME complète
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm">
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 cursor-pointer">
+              <span className="text-xs font-medium">Fournisseur obligatoire sur les achats</span>
+              <input
+                type="checkbox"
+                checked={requireSupplierOnPurchase}
+                onChange={(e) => setRequireSupplierOnPurchase(e.target.checked)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 cursor-pointer">
+              <span className="text-xs font-medium">Client obligatoire sur les ventes</span>
+              <input
+                type="checkbox"
+                checked={requireClientOnSale}
+                onChange={(e) => setRequireClientOnSale(e.target.checked)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 cursor-pointer">
+              <span className="text-xs font-medium">Afficher champs fiscaux (RC, NIF, NIS, AI)</span>
+              <input
+                type="checkbox"
+                checked={showFiscalFields}
+                onChange={(e) => setShowFiscalFields(e.target.checked)}
+              />
+            </label>
+            <div className="space-y-1 rounded-lg border border-border bg-background px-3.5 py-2">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-medium">Calcul du résultat</span>
+                <select
+                  value={profitMode}
+                  onChange={(e) => setProfitMode(e.target.value as ErpProfitMode)}
+                  className="rounded-md border border-border bg-card px-2 py-1 text-xs"
+                >
+                  <option value="REAL">Bénéfice réel (Option A)</option>
+                  <option value="CASH">Trésorerie pure (Option B)</option>
+                </select>
+              </div>
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                {profitMode === "REAL"
+                  ? "Option A : déduit le coût des articles vendus uniquement (les achats non vendus restent dans la Valeur stockée)."
+                  : "Option B : déduit directement les achats payés du mois, sans tenir compte du stock restant."}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-sm">
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 cursor-pointer">
+              <span className="text-xs font-medium">Module Clients &amp; Retours</span>
+              <input
+                type="checkbox"
+                checked={enableClientsModule}
+                onChange={(e) => setEnableClientsModule(e.target.checked)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 cursor-pointer">
+              <span className="text-xs font-medium">Module Fournisseurs</span>
+              <input
+                type="checkbox"
+                checked={enableSuppliersModule}
+                onChange={(e) => setEnableSuppliersModule(e.target.checked)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 cursor-pointer">
+              <span className="text-xs font-medium">Module Personnel</span>
+              <input
+                type="checkbox"
+                checked={enablePersonnelModule}
+                onChange={(e) => setEnablePersonnelModule(e.target.checked)}
+              />
+            </label>
           </div>
         </div>
 
