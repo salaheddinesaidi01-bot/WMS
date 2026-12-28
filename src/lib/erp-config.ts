@@ -1,5 +1,5 @@
 export type ErpProfitMode = "REAL" | "CASH";
-export type ErpProfileKey = "SOLO" | "PME";
+export type ErpProfileKey = "SOLO" | "PME" | "PRODUCTION";
 
 export interface ErpModesConfig {
   requireSupplierOnPurchase: boolean;
@@ -9,6 +9,7 @@ export interface ErpModesConfig {
   enableClientsModule: boolean;
   enableSuppliersModule: boolean;
   enablePersonnelModule: boolean;
+  enableProductionModule: boolean;
 }
 
 export const ERP_PROFILES: Record<
@@ -26,6 +27,7 @@ export const ERP_PROFILES: Record<
       enableClientsModule: false,
       enableSuppliersModule: false,
       enablePersonnelModule: false,
+      enableProductionModule: false,
     },
   },
   PME: {
@@ -39,6 +41,21 @@ export const ERP_PROFILES: Record<
       enableClientsModule: true,
       enableSuppliersModule: true,
       enablePersonnelModule: true,
+      enableProductionModule: false,
+    },
+  },
+  PRODUCTION: {
+    label: "PME de Production (MP)",
+    description: "Achats MP, Produits finis (Gamme / Sur mesure), PMP, Chutes & Pertes, Tarifs Gros/Détail.",
+    config: {
+      requireSupplierOnPurchase: false,
+      requireClientOnSale: false,
+      showFiscalFields: true,
+      profitMode: "REAL",
+      enableClientsModule: true,
+      enableSuppliersModule: true,
+      enablePersonnelModule: true,
+      enableProductionModule: true,
     },
   },
 };

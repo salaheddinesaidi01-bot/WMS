@@ -25,6 +25,7 @@ const updateWorkspaceSettingsSchema = z.object({
   enableClientsModule: z.boolean().optional(),
   enableSuppliersModule: z.boolean().optional(),
   enablePersonnelModule: z.boolean().optional(),
+  enableProductionModule: z.boolean().optional(),
 });
 
 export interface UpdateWorkspaceSettingsInput {
@@ -46,6 +47,7 @@ export interface UpdateWorkspaceSettingsInput {
   enableClientsModule?: boolean;
   enableSuppliersModule?: boolean;
   enablePersonnelModule?: boolean;
+  enableProductionModule?: boolean;
 }
 
 export async function updateWorkspaceSettings(
@@ -104,6 +106,9 @@ export async function updateWorkspaceSettings(
         ...(data.enablePersonnelModule !== undefined && {
           enablePersonnelModule: data.enablePersonnelModule,
         }),
+        ...(data.enableProductionModule !== undefined && {
+          enableProductionModule: data.enableProductionModule,
+        }),
       },
     });
 
@@ -111,6 +116,9 @@ export async function updateWorkspaceSettings(
     revalidatePath("/parametres");
     revalidatePath("/commandes");
     revalidatePath("/finance");
+    revalidatePath("/produits-finis");
+    revalidatePath("/stock");
+    revalidatePath("/achats");
     return { ok: true };
   } catch (err) {
     return {

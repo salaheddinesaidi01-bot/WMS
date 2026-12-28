@@ -32,6 +32,7 @@ interface SettingsViewProps {
     enableClientsModule: boolean;
     enableSuppliersModule: boolean;
     enablePersonnelModule: boolean;
+    enableProductionModule: boolean;
   };
 }
 
@@ -124,6 +125,9 @@ export function SettingsView({
   const [enablePersonnelModule, setEnablePersonnelModule] = useState(
     initial.enablePersonnelModule
   );
+  const [enableProductionModule, setEnableProductionModule] = useState(
+    initial.enableProductionModule
+  );
   const [feedback, setFeedback] = useState<{
     type: "ok" | "err";
     msg: string;
@@ -138,6 +142,7 @@ export function SettingsView({
     setEnableClientsModule(c.enableClientsModule);
     setEnableSuppliersModule(c.enableSuppliersModule);
     setEnablePersonnelModule(c.enablePersonnelModule);
+    setEnableProductionModule(c.enableProductionModule);
   }
 
   useEffect(() => {
@@ -183,6 +188,7 @@ export function SettingsView({
         enableClientsModule,
         enableSuppliersModule,
         enablePersonnelModule,
+        enableProductionModule,
       });
       if (!res.ok) {
         setFeedback({ type: "err", msg: res.error ?? "Erreur." });
@@ -503,6 +509,14 @@ export function SettingsView({
                 type="checkbox"
                 checked={enablePersonnelModule}
                 onChange={(e) => setEnablePersonnelModule(e.target.checked)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-teal-300 bg-teal-50/40 dark:bg-teal-950/20 px-3.5 py-2.5 cursor-pointer">
+              <span className="text-xs font-semibold text-teal-800 dark:text-teal-300">Mode Production (MP &amp; Produits finis)</span>
+              <input
+                type="checkbox"
+                checked={enableProductionModule}
+                onChange={(e) => setEnableProductionModule(e.target.checked)}
               />
             </label>
           </div>

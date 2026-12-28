@@ -105,6 +105,7 @@ export function PurchasesView({
     productId: string;
     newName: string;
     newCategory: string;
+    newUnit: string;
     newSalePrice: string;
     newAlertLevel: string;
     quantity: string;
@@ -120,6 +121,7 @@ export function PurchasesView({
         productId: first.id,
         newName: first.name,
         newCategory: first.category,
+        newUnit: "pièce",
         newSalePrice: String(first.salePrice),
         newAlertLevel: String(first.alertLevel),
         quantity: "10",
@@ -131,6 +133,7 @@ export function PurchasesView({
       productId: "",
       newName: "",
       newCategory: "",
+      newUnit: "pièce",
       newSalePrice: "",
       newAlertLevel: "5",
       quantity: "10",
@@ -427,6 +430,7 @@ export function PurchasesView({
                       newProduct: {
                         name: l.newName.trim(),
                         category: l.newCategory.trim() || undefined,
+                        unit: l.newUnit || "pièce",
                         salePrice: Number(l.newSalePrice) || 0,
                         alertLevel: Number(l.newAlertLevel) || 5,
                       },
@@ -1434,6 +1438,33 @@ export function PurchasesView({
                                 placeholder="Ex: Audio / Général"
                                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                               />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                                Unité
+                              </label>
+                              <select
+                                value={line.newUnit}
+                                onChange={(e) =>
+                                  setLines((prev) =>
+                                    prev.map((item, idx) =>
+                                      idx === index
+                                        ? { ...item, newUnit: e.target.value }
+                                        : item
+                                    )
+                                  )
+                                }
+                                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                              >
+                                <option value="pièce">pièce</option>
+                                <option value="kg">kg</option>
+                                <option value="g">g</option>
+                                <option value="L">L</option>
+                                <option value="mL">mL</option>
+                                <option value="m">m</option>
+                                <option value="cm">cm</option>
+                                <option value="mm">mm</option>
+                              </select>
                             </div>
                           </div>
                           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

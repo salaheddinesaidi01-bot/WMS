@@ -32,6 +32,7 @@ export default async function ParametresPage() {
         enableClientsModule: true,
         enableSuppliersModule: true,
         enablePersonnelModule: true,
+        enableProductionModule: true,
       },
     }),
     isOwner
@@ -65,6 +66,7 @@ export default async function ParametresPage() {
         enableClientsModule: ws.enableClientsModule,
         enableSuppliersModule: ws.enableSuppliersModule,
         enablePersonnelModule: ws.enablePersonnelModule,
+        enableProductionModule: ws.enableProductionModule,
       }}
     />
   );

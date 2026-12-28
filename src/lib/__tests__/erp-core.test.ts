@@ -60,3 +60,37 @@ describe("Daily 23:59 Africa/Algiers backup scheduler", () => {
     assert.equal(ms, (24 * 3600 - 30) * 1000);
   });
 });
+
+import {
+  computeWeightedAverageCost,
+  convertProductionQty,
+  getPriceForTier,
+  isLossOrScrapReason,
+} from "../production-units";
+
+describe("Production helpers (units, PMP, chutes/pertes, tarifs)", () => {
+  it("converts compatible weight, volume, and length units accurately", () => {
+    assert.equal(convertProductionQty(250, "g", "kg"), 0.25);
+    assert.equal(convertProductionQty(1.5, "L", "mL"), 1500);
+    assert.equal(convertProductionQty(150, "cm", "m"), 1.5);
+  });
+
+  it("computes real weighted-average PMP correctly", () => {
+    assert.equal(computeWeightedAverageCost(10, 1500, 5, 2000), 1666.67);
+    assert.equal(computeWeightedAverageCost(0, 0, 8, 950), 950);
+  });
+
+  it("detects loss/scrap reasons that trigger Finance expenses", () => {
+    assert.equal(isLossOrScrapReason("Chutes / Pertes"), true);
+    assert.equal(isLossOrScrapReason("Casse atelier"), true);
+    assert.equal(isLossOrScrapReason("Déstockage manuel (après vente)"), false);
+  });
+
+  it("selects RETAIL, SEMI_WHOLESALE, or WHOLESALE price tier with fallback", () => {
+    const p = { salePrice: 3000, semiWholesalePrice: 2500, wholesalePrice: 2100 };
+    assert.equal(getPriceForTier(p, "RETAIL"), 3000);
+    assert.equal(getPriceForTier(p, "SEMI_WHOLESALE"), 2500);
+    assert.equal(getPriceForTier(p, "WHOLESALE"), 2100);
+    assert.equal(getPriceForTier({ salePrice: 3000 }, "WHOLESALE"), 3000);
+  });
+});
