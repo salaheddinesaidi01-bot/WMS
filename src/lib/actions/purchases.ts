@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { Prisma, PurchasePaymentStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/auth";
+import { checkRole, requireSession } from "@/lib/auth";
 import { applyWarehouseStockMovement, CodStockError } from "@/lib/cod-stock";
 import type { ActionResult } from "@/lib/types/cod";
 
@@ -22,6 +22,10 @@ export interface CreatePurchaseItemInput {
 }
 
 export interface CreatePurchaseInput {
+  purchaseType?: "STOCK" | "EXPENSE";
+  expenseLabel?: string;
+  expenseCategory?: string;
+  expenseAmount?: number;
   supplierName?: string;
   supplierPhone?: string;
   supplierAddress?: string;
@@ -107,11 +111,121 @@ export async function createPurchase(
   input: CreatePurchaseInput
 ): Promise<ActionResult<{ id: string; purchaseNumber: string }>> {
   const session = await requireSession();
+  const denied = checkRole(
+    session,
+    ["OWNER", "ADMIN"],
+    "Accès refusé : la gestion des achats et fournisseurs est réservée à l'administrateur."
+  );
+  if (denied) return denied;
   const rawSupName = (input.supplierName ?? "").trim();
   const rawSupPhone = (input.supplierPhone ?? "").trim();
   const hasSupplier = Boolean(rawSupName || rawSupPhone);
   const supplierName = rawSupName || (hasSupplier ? "Fournisseur" : "Fournisseur divers");
   const supplierPhone = rawSupPhone || "-";
+
+  const purchaseType = input.purchaseType === "EXPENSE" ? "EXPENSE" : "STOCK";
+
+  if (purchaseType === "EXPENSE") {
+    const label = (input.expenseLabel ?? "").trim();
+    const category = (input.expenseCategory ?? "").trim() || "Achat non vendu";
+    const totalAmount = Number(input.expenseAmount ?? 0);
+    if (!label) {
+      return { ok: false, error: "Indiquez la désignation de l'achat non vendu." };
+    }
+    if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+      return { ok: false, error: "Le montant doit être supérieur à 0." };
+    }
+    const paid = Math.max(0, Math.min(totalAmount, Number(input.amountPaid ?? totalAmount)));
+    const paymentStatus: PurchasePaymentStatus =
+      paid >= totalAmount ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID";
+
+    try {
+      const created = await prisma.$transaction(async (tx) => {
+        let supplierId: string | null = null;
+        if (hasSupplier && rawSupPhone) {
+          const sup = await tx.supplier.upsert({
+            where: { workspaceId_phone: { workspaceId: session.workspaceId, phone: rawSupPhone } },
+            update: { name: supplierName },
+            create: {
+              workspaceId: session.workspaceId,
+              name: supplierName,
+              phone: rawSupPhone,
+              address: (input.supplierAddress ?? "").trim(),
+            },
+            select: { id: true },
+          });
+          supplierId = sup.id;
+        }
+
+        const purchaseNumber = await allocatePurchaseNumber(tx, session.workspaceId);
+        const noteText = `${category} — ${label}${input.notes?.trim() ? ` · ${input.notes.trim()}` : ""}`;
+
+        const purchase = await tx.purchase.create({
+          data: {
+            workspaceId: session.workspaceId,
+            purchaseNumber,
+            supplierId,
+            supplierName,
+            supplierPhone,
+            status: "RECEIVED",
+            purchaseType: "EXPENSE",
+            paymentStatus,
+            totalAmount,
+            amountPaid: paid,
+            stockAdded: false,
+            notes: noteText,
+            receivedAt: new Date(),
+          },
+          select: { id: true, purchaseNumber: true },
+        });
+
+        if (paid > 0) {
+          await tx.codLedgerEntry.create({
+            data: {
+              workspaceId: session.workspaceId,
+              purchaseId: purchase.id,
+              type: "EXPENSE",
+              direction: "DEBIT",
+              category,
+              account: input.account || "Espèces",
+              reference: purchase.purchaseNumber,
+              amount: paid,
+              cogs: 0,
+              entryDate: new Date(),
+              note: `Achat non vendu : ${label}${hasSupplier ? ` (${supplierName})` : ""}`,
+            },
+          });
+        }
+
+        await tx.auditLog.create({
+          data: {
+            workspaceId: session.workspaceId,
+            userId: session.sub,
+            action: "PURCHASE_EXPENSE_CREATED",
+            entityType: "Purchase",
+            entityId: purchase.id,
+            afterData: {
+              purchaseNumber: purchase.purchaseNumber,
+              category,
+              label,
+              totalAmount,
+              amountPaid: paid,
+            },
+          },
+        });
+
+        return purchase;
+      });
+
+      revalidatePurchasePaths();
+      return { ok: true, data: created };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Erreur lors de l'enregistrement.",
+      };
+    }
+  }
 
   if (!input.items || input.items.length === 0) {
     return { ok: false, error: "Ajoutez au moins un produit à l'achat." };
@@ -399,6 +513,12 @@ export async function recordPurchasePayment(
   account: string
 ): Promise<ActionResult> {
   const session = await requireSession();
+  const denied = checkRole(
+    session,
+    ["OWNER", "ADMIN"],
+    "Accès refusé : la gestion des achats et fournisseurs est réservée à l'administrateur."
+  );
+  if (denied) return denied;
   const payAmount = Number(amount);
   if (!Number.isFinite(payAmount) || payAmount <= 0) {
     return { ok: false, error: "Le montant du règlement doit être positif." };
@@ -482,6 +602,12 @@ export async function recordPurchasePayment(
 
 export async function cancelPurchase(purchaseId: string): Promise<ActionResult> {
   const session = await requireSession();
+  const denied = checkRole(
+    session,
+    ["OWNER", "ADMIN"],
+    "Accès refusé : la gestion des achats et fournisseurs est réservée à l'administrateur."
+  );
+  if (denied) return denied;
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -553,6 +679,12 @@ export async function saveSupplier(input: {
   nis?: string;
 }): Promise<ActionResult<{ id: string }>> {
   const session = await requireSession();
+  const denied = checkRole(
+    session,
+    ["OWNER", "ADMIN"],
+    "Accès refusé : la gestion des achats et fournisseurs est réservée à l'administrateur."
+  );
+  if (denied) return denied;
   const name = input.name.trim();
   const phone = input.phone.trim();
   if (!name || !phone) {
@@ -619,6 +751,12 @@ export async function createSupplierReturn(input: {
   refundAccount?: string;
 }): Promise<ActionResult<{ creditNoteNumber: string; totalAmount: number }>> {
   const session = await requireSession();
+  const denied = checkRole(
+    session,
+    ["OWNER", "ADMIN"],
+    "Accès refusé : la gestion des achats et fournisseurs est réservée à l'administrateur."
+  );
+  if (denied) return denied;
   const reason = input.reason.trim() || "Retour fournisseur";
   const validItems = input.items.filter(
     (i) => i.productId && Number.isInteger(Number(i.quantity)) && Number(i.quantity) > 0

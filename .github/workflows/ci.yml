@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, erp]
+  pull_request:
+    branches: [main, master, erp]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/wms_erp?schema=public"
+      AUTH_SECRET: "ci-placeholder-secret-at-least-16-chars"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build

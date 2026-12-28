@@ -13,13 +13,37 @@ export interface SalaryPaymentDTO {
   note: string | null;
 }
 
+export interface AttendanceDTO {
+  id: string;
+  employeeId: string;
+  dateKey: string;
+  monthKey: string;
+  status: "PRESENT" | "ABSENT" | "LEAVE";
+  validated: boolean;
+  note: string | null;
+}
+
+export interface LeaveDTO {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  leaveType: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD
+  days: number;
+  note: string | null;
+  createdAt: string;
+}
+
 export interface EmployeeDTO {
   id: string;
   fullName: string;
   roleTitle: string;
   phone: string;
+  birthDate: string | null;
   payFrequency: string;
   monthlySalary: number;
+  dailyRate: number;
   hiredAt: string;
   isActive: boolean;
   notes: string | null;
@@ -32,6 +56,9 @@ export interface EmployeeDTO {
   debtToDeduct: number;
   pendingAbsenceDays: number;
   pendingAbsenceDeduction: number;
+  workedDaysThisMonth: number;
+  absentDaysThisMonth: number;
+  leaveDaysThisMonth: number;
   dueStatusLabel: string;
 }
 
@@ -64,8 +91,12 @@ function nextPeriodKey(key: string, freq: string): string {
     const d = new Date(y, m - 1, day + 7);
     return getPeriodKey(d, freq);
   }
-  const d = new Date(y, m, 1); // +1 month
+  const d = new Date(y, m, 1);
   return getPeriodKey(d, freq);
+}
+
+function toDateKey(d: Date): string {
+  return d.toISOString().slice(0, 10);
 }
 
 export async function getPersonnelData(workspaceId: string) {
@@ -73,32 +104,70 @@ export async function getPersonnelData(workspaceId: string) {
   const year = algiersNow.getFullYear();
   const month = algiersNow.getMonth();
   const dayOfMonth = algiersNow.getDate();
-  const dayOfWeek = algiersNow.getDay(); // 0=Dim .. 4=Jeu .. 6=Sam
+  const dayOfWeek = algiersNow.getDay();
   const hour = algiersNow.getHours();
   const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
   const currentMonthKey = `${year}-${String(month + 1).padStart(2, "0")}`;
+  const monthStartKey = `${currentMonthKey}-01`;
+  const monthEndKey = `${currentMonthKey}-${String(lastDayOfMonth).padStart(2, "0")}`;
 
-  const [employees, payments, unsettledAbsences] = await Promise.all([
-    prisma.employee.findMany({
-      where: { workspaceId },
-      orderBy: [{ isActive: "desc" }, { fullName: "asc" }],
-    }),
-    prisma.salaryPayment.findMany({
-      where: { workspaceId },
-      orderBy: { paidAt: "desc" },
-      include: {
-        employee: { select: { fullName: true, roleTitle: true } },
-      },
-    }),
-    prisma.employeeAbsence.findMany({
-      where: { workspaceId, settled: false },
-      select: { employeeId: true, days: true },
-    }),
-  ]);
+  const [employees, payments, unsettledAbsences, attendances, leaves] =
+    await Promise.all([
+      prisma.employee.findMany({
+        where: { workspaceId },
+        orderBy: [{ isActive: "desc" }, { fullName: "asc" }],
+      }),
+      prisma.salaryPayment.findMany({
+        where: { workspaceId },
+        orderBy: { paidAt: "desc" },
+        include: {
+          employee: { select: { fullName: true, roleTitle: true } },
+        },
+      }),
+      prisma.employeeAbsence.findMany({
+        where: { workspaceId, settled: false },
+        select: { employeeId: true, days: true },
+      }),
+      prisma.employeeAttendance.findMany({
+        where: { workspaceId },
+        orderBy: { dateKey: "desc" },
+      }),
+      prisma.employeeLeave.findMany({
+        where: { workspaceId },
+        orderBy: { startDate: "desc" },
+        include: {
+          employee: { select: { fullName: true } },
+        },
+      }),
+    ]);
 
   const absDaysByEmp = new Map<string, number>();
   for (const a of unsettledAbsences) {
     absDaysByEmp.set(a.employeeId, (absDaysByEmp.get(a.employeeId) ?? 0) + Number(a.days));
+  }
+
+  const workedByEmp = new Map<string, number>();
+  const absentAttByEmp = new Map<string, number>();
+  for (const att of attendances) {
+    if (att.monthKey !== currentMonthKey) continue;
+    if (att.status === "PRESENT") {
+      workedByEmp.set(att.employeeId, (workedByEmp.get(att.employeeId) ?? 0) + 1);
+    } else if (att.status === "ABSENT") {
+      absentAttByEmp.set(att.employeeId, (absentAttByEmp.get(att.employeeId) ?? 0) + 1);
+    }
+  }
+
+  const leaveDaysByEmp = new Map<string, number>();
+  for (const lv of leaves) {
+    const startKey = toDateKey(lv.startDate);
+    const endKey = toDateKey(lv.endDate);
+    if (endKey < monthStartKey || startKey > monthEndKey) continue;
+    const effStart = startKey < monthStartKey ? monthStartKey : startKey;
+    const effEnd = endKey > monthEndKey ? monthEndKey : endKey;
+    const d1 = new Date(`${effStart}T00:00:00Z`).getTime();
+    const d2 = new Date(`${effEnd}T00:00:00Z`).getTime();
+    const overlapDays = Math.max(0, Math.round((d2 - d1) / 86_400_000) + 1);
+    leaveDaysByEmp.set(lv.employeeId, (leaveDaysByEmp.get(lv.employeeId) ?? 0) + overlapDays);
   }
 
   const paidByEmp = new Map<string, number>();
@@ -120,27 +189,31 @@ export async function getPersonnelData(workspaceId: string) {
 
   const employeeDTOs: EmployeeDTO[] = employees.map((e) => {
     const salary = Number(e.monthlySalary);
+    const customDailyRate = Number(e.dailyRate ?? 0);
     const freq = e.payFrequency || "Mensuel";
     const paid = paidByEmp.get(e.id) ?? 0;
     const advances = advancesByEmp.get(e.id) ?? 0;
     const currentPeriodKey = getPeriodKey(algiersNow, freq);
+    const workedDaysThisMonth = workedByEmp.get(e.id) ?? 0;
+    const absentDaysThisMonth = absentAttByEmp.get(e.id) ?? 0;
+    const leaveDaysThisMonth = leaveDaysByEmp.get(e.id) ?? 0;
 
-    // Regrouper Salaire + Avance par période selon la fréquence
     const periodMap = new Map<string, number>();
+    const hasSalaryPaidInPeriod = new Set<string>();
     let earliestPastKey: string | null = null;
     for (const p of paymentsByEmp.get(e.id) ?? []) {
       if (p.kind !== "Salaire" && p.kind !== "Avance") continue;
       const pLocal = new Date(p.paidAt.toLocaleString("en-US", { timeZone: "Africa/Algiers" }));
       const pk = getPeriodKey(pLocal, freq);
       periodMap.set(pk, (periodMap.get(pk) ?? 0) + p.amount);
+      if (p.kind === "Salaire") hasSalaryPaidInPeriod.add(pk);
       if (pk < currentPeriodKey && (!earliestPastKey || pk < earliestPastKey)) {
         earliestPastKey = pk;
       }
     }
 
-    // Calcul du report de dette d'avance des périodes précédentes
     let carryDebt = 0;
-    if (earliestPastKey) {
+    if (salary > 0 && earliestPastKey) {
       let cursor = earliestPastKey;
       let guard = 0;
       while (cursor < currentPeriodKey && guard < 240) {
@@ -154,22 +227,35 @@ export async function getPersonnelData(workspaceId: string) {
     const basePaidCurrent = periodMap.get(currentPeriodKey) ?? 0;
     const effectivePaidCurrent = carryDebt + basePaidCurrent;
     const pendingAbsenceDays = absDaysByEmp.get(e.id) ?? 0;
-    const dailyRate =
-      freq === "Quotidien"
+    const effectiveDailyRate =
+      customDailyRate > 0
+        ? customDailyRate
+        : freq === "Quotidien"
         ? salary
         : freq === "Hebdomadaire"
         ? Math.round(salary / 6)
         : Math.round(salary / 30);
-    const pendingAbsenceDeduction = Math.round(pendingAbsenceDays * dailyRate);
-    const netSalaryForPeriod = Math.max(0, salary - pendingAbsenceDeduction);
 
+    const isPresenceMode = customDailyRate > 0 && (freq === "Quotidien" || salary === 0);
+    const grossForPeriod = isPresenceMode
+      ? workedDaysThisMonth * effectiveDailyRate
+      : salary;
+    const pendingAbsenceDeduction = isPresenceMode
+      ? 0
+      : Math.round(pendingAbsenceDays * effectiveDailyRate);
+    const netSalaryForPeriod = Math.max(0, grossForPeriod - pendingAbsenceDeduction);
+
+    const hasSalaryPaidCurrent = hasSalaryPaidInPeriod.has(currentPeriodKey);
     const isSettled =
       e.isActive &&
-      salary > 0 &&
-      effectivePaidCurrent >= netSalaryForPeriod &&
-      (effectivePaidCurrent > 0 || pendingAbsenceDeduction >= salary);
+      (hasSalaryPaidCurrent ||
+        (grossForPeriod > 0 &&
+          effectivePaidCurrent >= netSalaryForPeriod &&
+          (effectivePaidCurrent > 0 || pendingAbsenceDeduction >= grossForPeriod)));
     const debtToDeduct = e.isActive
-      ? isSettled
+      ? hasSalaryPaidCurrent
+        ? 0
+        : isSettled
         ? Math.max(0, effectivePaidCurrent - netSalaryForPeriod)
         : carryDebt
       : 0;
@@ -184,10 +270,10 @@ export async function getPersonnelData(workspaceId: string) {
           dueNow = 0;
           isDue = false;
           dueStatusLabel = "Réglé aujourd'hui";
-        } else if (hour >= 17) {
+        } else if (hour >= 17 || workedDaysThisMonth > 0) {
           dueNow = Math.max(0, netSalaryForPeriod - effectivePaidCurrent);
           isDue = dueNow > 0;
-          dueStatusLabel = "Échéance fin de journée";
+          dueStatusLabel = "À régler";
         } else {
           dueNow = 0;
           isDue = false;
@@ -208,7 +294,6 @@ export async function getPersonnelData(workspaceId: string) {
           dueStatusLabel = "En cours (échéance jeudi)";
         }
       } else {
-        // Mensuel : n'apparaît pas au début du mois, uniquement en fin de mois
         if (isSettled) {
           dueNow = 0;
           isDue = false;
@@ -230,8 +315,10 @@ export async function getPersonnelData(workspaceId: string) {
       fullName: e.fullName,
       roleTitle: e.roleTitle,
       phone: e.phone,
+      birthDate: e.birthDate ? toDateKey(e.birthDate) : null,
       payFrequency: freq,
       monthlySalary: salary,
+      dailyRate: customDailyRate,
       hiredAt: e.hiredAt.toISOString(),
       isActive: e.isActive,
       notes: e.notes,
@@ -244,6 +331,9 @@ export async function getPersonnelData(workspaceId: string) {
       debtToDeduct,
       pendingAbsenceDays,
       pendingAbsenceDeduction,
+      workedDaysThisMonth,
+      absentDaysThisMonth,
+      leaveDaysThisMonth,
       dueStatusLabel,
     };
   });
@@ -267,10 +357,34 @@ export async function getPersonnelData(workspaceId: string) {
     note: p.note,
   }));
 
+  const attendanceDTOs: AttendanceDTO[] = attendances.map((a) => ({
+    id: a.id,
+    employeeId: a.employeeId,
+    dateKey: a.dateKey,
+    monthKey: a.monthKey,
+    status: (a.status === "ABSENT" || a.status === "LEAVE" ? a.status : "PRESENT"),
+    validated: a.validated,
+    note: a.note,
+  }));
+
+  const leaveDTOs: LeaveDTO[] = leaves.map((l) => ({
+    id: l.id,
+    employeeId: l.employeeId,
+    employeeName: l.employee.fullName,
+    leaveType: l.leaveType,
+    startDate: toDateKey(l.startDate),
+    endDate: toDateKey(l.endDate),
+    days: l.days,
+    note: l.note,
+    createdAt: l.createdAt.toISOString(),
+  }));
+
   return {
     currentMonthKey,
     employees: employeeDTOs,
     payments: paymentDTOs,
+    attendances: attendanceDTOs,
+    leaves: leaveDTOs,
     dueSummary,
   };
 }

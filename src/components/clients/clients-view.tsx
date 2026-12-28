@@ -4,6 +4,7 @@ import React, { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Eye,
+  FileSpreadsheet,
   RotateCcw,
   Search,
   UserPlus,
@@ -11,6 +12,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
 import { createCustomer } from "@/lib/actions/clients";
 import {
   createClientReturn,
@@ -234,6 +236,47 @@ export function ClientsView({
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const date = new Date().toISOString().slice(0, 10);
+              if (subTab === "RETURNS") {
+                downloadCsv(
+                  `retours-clients-${date}.csv`,
+                  ["Numéro", "Client", "Téléphone", "Motif", "Montant", "Date"],
+                  filteredReturns.map((r) => [
+                    r.number,
+                    r.partyName,
+                    r.partyPhone,
+                    r.reason,
+                    r.totalAmount,
+                    r.createdAt.slice(0, 10),
+                  ])
+                );
+              } else {
+                downloadCsv(
+                  `clients-${date}.csv`,
+                  ["Nom", "Téléphone", "Wilaya", "Adresse", "CA Total", "Dette", "RC", "NIF", "NIS"],
+                  filteredClients.map((c) => [
+                    c.name,
+                    c.phone,
+                    c.wilayaName,
+                    c.address,
+                    c.totalSales,
+                    c.totalDebt,
+                    c.rc,
+                    c.nif,
+                    c.nis,
+                  ])
+                );
+              }
+              showErpToast("ok", "Export Excel téléchargé.");
+            }}
+            className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+            Export Excel
+          </button>
           <button
             type="button"
             onClick={() => setNewClientOpen(true)}

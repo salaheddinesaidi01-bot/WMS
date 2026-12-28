@@ -12,12 +12,13 @@ import {
   Wallet,
   XCircle,
 } from "lucide-react";
-import { requireSession } from "@/lib/auth";
+import { hasRole, requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getFinanceData } from "@/lib/queries/finance";
 import { getPersonnelData } from "@/lib/queries/personnel";
 import { PageHeader } from "@/components/layout/page-header";
 import { PendingSalesCard } from "@/components/dashboard/pending-sales-card";
+import { DashboardExportButton } from "@/components/dashboard/dashboard-export-button";
 import {
   Card,
   CardContent,
@@ -175,7 +176,8 @@ export default async function CodDashboardPage() {
         title="Tableau de bord"
         description={`${workspace?.storeName ?? "Mon entreprise"} — Ventes, valeur stockée et bénéfice réel mensuel.`}
         actions={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <DashboardExportButton isOwner={hasRole(session, ["OWNER"])} />
             <Button asChild variant="outline" size="sm">
               <Link href="/finance">
                 <Wallet className="mr-1.5 h-3.5 w-3.5" />
@@ -367,18 +369,18 @@ export default async function CodDashboardPage() {
         const maxQty = Math.max(1, ...topProds.map((p) => p.qty));
 
         return (
-          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-3">
-            <Card className="flex flex-col lg:col-span-2">
-              <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
-                <CardTitle className="text-sm font-semibold">
+          <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
+            <Card className="flex flex-col lg:col-span-7">
+              <CardHeader className="flex flex-row items-center justify-between gap-3 px-6 pb-4 pt-6">
+                <CardTitle className="text-base font-semibold">
                   Évolution des ventes (6 mois)
                 </CardTitle>
-                <span className="rounded-md border border-border bg-muted px-2.5 py-1 font-mono text-xs font-semibold text-primary">
+                <span className="rounded-lg border border-border bg-muted px-3 py-1.5 font-mono text-xs font-semibold text-primary">
                   {formatCurrency(total6m, currency)}
                 </span>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-col justify-end gap-2">
-                <div className="relative grid h-44 grid-cols-6 items-end gap-2 border-b border-border pt-6 sm:gap-4">
+              <CardContent className="flex flex-1 flex-col justify-end gap-3 px-6 pb-6">
+                <div className="relative grid h-60 grid-cols-6 items-end gap-3 border-b border-border pt-6 sm:gap-5">
                   <div className="pointer-events-none absolute inset-x-0 top-6 border-t border-dashed border-border/70" />
                   <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-border/70" />
                   {months.map((m) => {
@@ -386,20 +388,20 @@ export default async function CodDashboardPage() {
                     return (
                       <div
                         key={m.mk}
-                        className="relative z-10 flex h-full flex-col items-center justify-end gap-1.5"
+                        className="relative z-10 flex h-full flex-col items-center justify-end gap-2"
                       >
                         <span
-                          className={`font-mono text-[10px] font-semibold ${
+                          className={`font-mono text-xs font-semibold ${
                             m.ventes > 0 ? "text-foreground" : "text-muted-foreground"
                           }`}
                         >
                           {m.ventes > 0 ? fmtShort(m.ventes) : "0"}
                         </span>
-                        <div className="flex h-28 w-full items-end justify-center">
+                        <div className="flex h-44 w-full items-end justify-center">
                           <div
                             title={`${m.label} : ${formatCurrency(m.ventes, currency)}`}
                             style={{ height: `${pct}%` }}
-                            className={`w-7 rounded-t-md transition-all sm:w-10 ${
+                            className={`w-9 rounded-t-lg transition-all sm:w-12 ${
                               m.ventes > 0
                                 ? m.isCurrent
                                   ? "bg-primary"
@@ -412,11 +414,11 @@ export default async function CodDashboardPage() {
                     );
                   })}
                 </div>
-                <div className="grid grid-cols-6 gap-2 text-center sm:gap-4">
+                <div className="grid grid-cols-6 gap-3 text-center sm:gap-5">
                   {months.map((m) => (
                     <span
                       key={m.mk}
-                      className={`text-[11px] ${
+                      className={`text-xs ${
                         m.isCurrent ? "font-bold text-foreground" : "font-medium text-muted-foreground"
                       }`}
                     >
@@ -427,40 +429,42 @@ export default async function CodDashboardPage() {
               </CardContent>
             </Card>
 
-            <Card className="flex flex-col">
-              <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-sm font-semibold">
+            <Card className="flex flex-col lg:col-span-5">
+              <CardHeader className="flex flex-row items-center justify-between px-6 pb-4 pt-6">
+                <CardTitle className="text-base font-semibold">
                   Top 5 produits
                 </CardTitle>
                 <Link
                   href="/stock"
                   className="text-xs font-medium text-primary hover:underline"
                 >
-                  Stock
+                  Voir le stock
                 </Link>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-col justify-center">
+              <CardContent className="flex flex-1 flex-col justify-center px-6 pb-6">
                 {topProds.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-muted-foreground">
+                  <p className="py-10 text-center text-sm text-muted-foreground">
                     Aucune vente pour le moment.
                   </p>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="space-y-4">
                     {topProds.map((tp, idx) => (
-                      <div key={tp.title} className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="truncate font-medium text-foreground">
-                            <span className="mr-1 text-muted-foreground">{idx + 1}.</span>
-                            {tp.title}
+                      <div key={tp.title} className="space-y-2">
+                        <div className="flex items-center justify-between gap-3 text-sm">
+                          <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
+                            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-bold text-muted-foreground">
+                              {idx + 1}
+                            </span>
+                            <span className="truncate">{tp.title}</span>
                           </span>
-                          <span className="shrink-0 font-mono font-semibold text-foreground">
+                          <span className="shrink-0 font-mono text-xs font-semibold text-foreground">
                             {tp.qty} u
                           </span>
                         </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
                           <div
                             style={{ width: `${Math.round((tp.qty / maxQty) * 100)}%` }}
-                            className="h-full rounded-full bg-primary"
+                            className="h-full rounded-full bg-primary transition-all"
                           />
                         </div>
                       </div>
@@ -501,122 +505,134 @@ export default async function CodDashboardPage() {
         </Card>
       )}
 
-      {/* Dernières ventes + Alertes seuils de stock */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-base">Dernières ventes</CardTitle>
-              <CardDescription>
-                Activité récente des ventes clients
-              </CardDescription>
-            </div>
-            <Button asChild variant="ghost" size="sm">
-              <Link href="/commandes">
-                Tout voir
-                <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-              </Link>
-            </Button>
-          </CardHeader>
-          <CardContent>
-            {orders.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                Aucune vente enregistrée pour le moment.
-              </p>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>N°</TableHead>
-                    <TableHead>Client</TableHead>
-                    <TableHead>Wilaya</TableHead>
-                    <TableHead className="text-right">Total</TableHead>
-                    <TableHead>Statut</TableHead>
+      {/* Dernières ventes */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <CardTitle className="text-base">Dernières ventes</CardTitle>
+            <CardDescription>
+              Activité récente des ventes clients
+            </CardDescription>
+          </div>
+          <Button asChild variant="ghost" size="sm">
+            <Link href="/commandes">
+              Tout voir
+              <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+            </Link>
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {orders.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              Aucune vente enregistrée pour le moment.
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>N°</TableHead>
+                  <TableHead>Client</TableHead>
+                  <TableHead>Wilaya</TableHead>
+                  <TableHead className="text-right">Total</TableHead>
+                  <TableHead>Statut</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {orders.slice(0, 6).map((o) => (
+                  <TableRow key={o.id}>
+                    <TableCell className="font-mono text-xs font-medium">
+                      <div>{o.orderNumber}</div>
+                      <div className="font-sans text-[11px] font-normal text-muted-foreground tabular-nums">
+                        {formatDateTime(o.createdAt)}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="font-medium">{o.customerName}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {o.items.length} article(s)
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {o.wilayaCode} - {o.wilayaName}
+                    </TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">
+                      {formatCurrency(Number(o.totalCOD), currency)}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          o.status === "DELIVERED" || o.status === "CONFIRMED"
+                            ? "success"
+                            : o.status === "CANCELLED"
+                            ? "destructive"
+                            : "secondary"
+                        }
+                      >
+                        {ORDER_STATUS_LABELS[o.status] ?? o.status}
+                      </Badge>
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {orders.slice(0, 6).map((o) => (
-                    <TableRow key={o.id}>
-                      <TableCell className="font-mono text-xs font-medium">
-                        <div>{o.orderNumber}</div>
-                        <div className="font-sans text-[11px] font-normal text-muted-foreground tabular-nums">
-                          {formatDateTime(o.createdAt)}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="font-medium">{o.customerName}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {o.items.length} article(s)
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {o.wilayaCode} - {o.wilayaName}
-                      </TableCell>
-                      <TableCell className="text-right font-semibold tabular-nums">
-                        {formatCurrency(Number(o.totalCOD), currency)}
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            o.status === "DELIVERED" || o.status === "CONFIRMED"
-                              ? "success"
-                              : o.status === "CANCELLED"
-                              ? "destructive"
-                              : "secondary"
-                          }
-                        >
-                          {ORDER_STATUS_LABELS[o.status] ?? o.status}
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </CardContent>
-        </Card>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
 
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
+      {/* Alertes seuils de stock (pleine largeur + grille scrollable) */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
             <div>
-              <CardTitle className="text-base">Alertes seuils de stock</CardTitle>
+              <CardTitle className="flex items-center gap-2 text-base">
+                Alertes seuils de stock
+                {lowStockProducts.length > 0 && (
+                  <span className="inline-flex items-center rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-700 tabular-nums">
+                    {lowStockProducts.length}
+                  </span>
+                )}
+              </CardTitle>
               <CardDescription>
                 Produits sous ou au niveau du seuil
               </CardDescription>
             </div>
-            <Button asChild variant="ghost" size="sm">
-              <Link href="/stock">Gérer</Link>
-            </Button>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {lowStockProducts.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">
-                Tous les produits sont au-dessus de leur seuil d&apos;alerte.
-              </p>
-            ) : (
-              lowStockProducts.map((p) => (
-                <div
-                  key={p.sku}
-                  className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs"
-                >
-                  <div className="min-w-0 pr-2">
-                    <div className="truncate font-semibold text-rose-900">
-                      {p.name}
+          </div>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/stock">Gérer le stock</Link>
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {lowStockProducts.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-foreground">
+              Tous les produits sont au-dessus de leur seuil d&apos;alerte.
+            </p>
+          ) : (
+            <div className="max-h-80 overflow-y-auto pr-1">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {lowStockProducts.map((p) => (
+                  <div
+                    key={p.sku}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50/70 p-3.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-rose-900">
+                        {p.name}
+                      </div>
+                      <div className="mt-0.5 text-rose-700">
+                        <span className="font-mono">{p.sku}</span> · Seuil {p.alertLevel}
+                      </div>
                     </div>
-                    <div className="text-rose-700">
-                      {p.sku} · Seuil {p.alertLevel}
+                    <div className="flex shrink-0 items-center gap-1.5 font-bold tabular-nums text-rose-700">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      {p.available} dispo
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0 font-bold tabular-nums text-rose-700">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    {p.available} dispo
-                  </div>
-                </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
-      </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Journal des opérations */}
       <Card>

@@ -155,8 +155,12 @@ model Workspace {
   auditLogs    AuditLog[]
   sequences         OrderSequence[]
   purchaseSequences PurchaseSequence[]
-  employees         Employee[]
-  salaryPayments    SalaryPayment[]
+  employees           Employee[]
+  salaryPayments      SalaryPayment[]
+  employeeAbsences    EmployeeAbsence[]
+  employeeAttendances EmployeeAttendance[]
+  employeeLeaves      EmployeeLeave[]
+  creditNotes         CreditNote[]
 }
 
 model User {
@@ -348,6 +352,7 @@ model Order {
   shipment     Shipment?
   movements    StockMovement[]
   codEntries   CodLedgerEntry[]
+  creditNotes  CreditNote[]
 
   @@unique([workspaceId, orderNumber])
   @@index([workspaceId, status, createdAt])
@@ -535,6 +540,7 @@ model Purchase {
   warehouseId    String?
   warehouse      Warehouse?            @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
   status         PurchaseStatus        @default(RECEIVED)
+  purchaseType   String                @default("STOCK") // STOCK | EXPENSE
   paymentStatus  PurchasePaymentStatus @default(PAID)
   totalAmount    Decimal               @default(0) @db.Decimal(12, 2)
   amountPaid     Decimal               @default(0) @db.Decimal(12, 2)
@@ -546,8 +552,9 @@ model Purchase {
   updatedAt      DateTime              @updatedAt
 
   items      PurchaseItem[]
-  movements  StockMovement[]
-  codEntries CodLedgerEntry[]
+  movements   StockMovement[]
+  codEntries  CodLedgerEntry[]
+  creditNotes CreditNote[]
 
   @@unique([workspaceId, purchaseNumber])
   @@index([workspaceId, createdAt])
@@ -588,8 +595,10 @@ model Employee {
   fullName      String
   roleTitle     String          @default("Employé")
   phone         String          @default("")
+  birthDate     DateTime?
   payFrequency  String          @default("Mensuel") // Mensuel, Hebdomadaire, Quotidien
   monthlySalary Decimal         @default(0) @db.Decimal(12, 2)
+  dailyRate     Decimal         @default(0) @db.Decimal(12, 2)
   hiredAt       DateTime        @default(now())
   isActive      Boolean         @default(true)
   notes         String?
@@ -598,6 +607,8 @@ model Employee {
 
   payments      SalaryPayment[]
   absences      EmployeeAbsence[]
+  attendances   EmployeeAttendance[]
+  leaves        EmployeeLeave[]
 
   @@index([workspaceId, isActive])
 }
@@ -621,34 +632,74 @@ model SalaryPayment {
 }
 
 model EmployeeAbsence {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   employeeId  String
-  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  days        Decimal  @default(1) @db.Decimal(5, 2)
-  absenceDate DateTime @default(now())
-  monthKey    String   // YYYY-MM
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  days        Decimal   @default(1) @db.Decimal(5, 2)
+  absenceDate DateTime  @default(now())
+  monthKey    String    // YYYY-MM
   note        String?
-  settled     Boolean  @default(false)
-  createdAt   DateTime @default(now())
+  settled     Boolean   @default(false)
+  createdAt   DateTime  @default(now())
 
   @@index([workspaceId, settled])
   @@index([employeeId, settled])
 }
 
-model CreditNote {
-  id          String   @id @default(cuid())
+model EmployeeAttendance {
+  id          String    @id @default(cuid())
   workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employeeId  String
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  dateKey     String    // YYYY-MM-DD
+  monthKey    String    // YYYY-MM
+  status      String    @default("PRESENT") // PRESENT, ABSENT, LEAVE
+  validated   Boolean   @default(false)
+  note        String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([employeeId, dateKey])
+  @@index([workspaceId, dateKey])
+  @@index([workspaceId, monthKey])
+}
+
+model EmployeeLeave {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employeeId  String
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType   String    @default("Congé payé") // Congé payé, Congé sans solde
+  startDate   DateTime
+  endDate     DateTime
+  days        Int       @default(1)
+  note        String?
+  createdAt   DateTime  @default(now())
+
+  @@index([workspaceId, startDate, endDate])
+  @@index([employeeId, startDate])
+}
+
+model CreditNote {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   number      String
-  partyType   String   // CLIENT | SUPPLIER
+  partyType   String    // CLIENT | SUPPLIER
   orderId     String?
+  order       Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
   purchaseId  String?
+  purchase    Purchase? @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
   partyName   String
-  partyPhone  String   @default("")
-  reason      String   @default("")
-  totalAmount Decimal  @db.Decimal(12, 2)
+  partyPhone  String    @default("")
+  reason      String    @default("")
+  totalAmount Decimal   @db.Decimal(12, 2)
   items       Json
-  createdAt   DateTime @default(now())
+  createdAt   DateTime  @default(now())
 
   @@unique([workspaceId, number])
   @@index([workspaceId, partyType, createdAt])

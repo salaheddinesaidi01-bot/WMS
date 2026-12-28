@@ -11,7 +11,15 @@ export default async function PersonnelPage() {
     getPersonnelData(session.workspaceId),
     prisma.workspace.findUnique({
       where: { id: session.workspaceId },
-      select: { currency: true, storeName: true, name: true },
+      select: {
+        currency: true,
+        storeName: true,
+        name: true,
+        address: true,
+        phone: true,
+        rc: true,
+        nif: true,
+      },
     }),
   ]);
 
@@ -20,8 +28,14 @@ export default async function PersonnelPage() {
       currentMonthKey={data.currentMonthKey}
       employees={data.employees}
       payments={data.payments}
+      attendances={data.attendances}
+      leaves={data.leaves}
       currency={workspace?.currency ?? "DZD"}
       companyName={workspace?.storeName || workspace?.name || "Mon Entreprise"}
+      companyAddress={workspace?.address ?? ""}
+      companyPhone={workspace?.phone ?? ""}
+      companyRc={workspace?.rc ?? ""}
+      companyNif={workspace?.nif ?? ""}
     />
   );
 }

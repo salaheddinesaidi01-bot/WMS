@@ -2,7 +2,8 @@
 
 import React, { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Pencil, Plus, Search, Users, X } from "lucide-react";
+import { FileSpreadsheet, Pencil, Plus, Search, Users, X } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
 import { saveSupplier } from "@/lib/actions/purchases";
 import { showErpToast } from "@/components/ui/erp-toast";
 import { formatCurrency, formatDateTime } from "@/lib/utils";
@@ -153,14 +154,44 @@ export function SuppliersView({
             Fournisseurs
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => openModal()}
-          className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
-        >
-          <Plus className="h-4 w-4" />
-          Nouveau fournisseur
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const date = new Date().toISOString().slice(0, 10);
+              downloadCsv(
+                `fournisseurs-${date}.csv`,
+                ["Nom", "Téléphone", "Adresse", "Achats", "Quantité totale", "Montant total", "Payé", "Dette", "RC", "NIF", "NIS"],
+                supplierRows.map((s) => [
+                  s.name,
+                  s.phone,
+                  s.address,
+                  s.purchasesCount,
+                  s.totalQty,
+                  s.totalAmount,
+                  s.amountPaid,
+                  s.debt,
+                  s.rc,
+                  s.nif,
+                  s.nis ?? "",
+                ])
+              );
+              showErpToast("ok", "Export Excel téléchargé.");
+            }}
+            className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+            Export Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => openModal()}
+            className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
+          >
+            <Plus className="h-4 w-4" />
+            Nouveau fournisseur
+          </button>
+        </div>
       </div>
 
       {/* KPIs */}

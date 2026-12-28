@@ -8,6 +8,7 @@ import {
   AlertCircle,
   ArrowLeftRight,
   Building,
+  Calendar,
   Download,
   Loader2,
   Package,
@@ -99,7 +100,7 @@ export function StockView({
   const [costPrice, setCostPrice] = React.useState("0");
   const [salePrice, setSalePrice] = React.useState("0");
   const [alertLevel, setAlertLevel] = React.useState("10");
-  const [initialStock, setInitialStock] = React.useState("0");
+  const [initialStock] = React.useState("0");
 
   // Formulaire mouvement
   const [mvWhId, setMvWhId] = React.useState(warehouses[0]?.id ?? "");
@@ -482,20 +483,36 @@ export function StockView({
                     ))}
                   </SelectContent>
                 </Select>
-                <Input
-                  type="date"
-                  value={ficheDateFrom}
-                  onChange={(e) => setFicheDateFrom(e.target.value)}
-                  className="w-36 text-xs"
-                  title="Date début"
-                />
-                <Input
-                  type="date"
-                  value={ficheDateTo}
-                  onChange={(e) => setFicheDateTo(e.target.value)}
-                  className="w-36 text-xs"
-                  title="Date fin"
-                />
+                <div className="relative flex items-center">
+                  <Calendar className="pointer-events-none absolute left-2.5 z-10 h-4 w-4 text-primary" />
+                  <Input
+                    type="date"
+                    value={ficheDateFrom}
+                    onClick={(e) => {
+                      try {
+                        e.currentTarget.showPicker();
+                      } catch {}
+                    }}
+                    onChange={(e) => setFicheDateFrom(e.target.value)}
+                    className="w-40 cursor-pointer pl-8 text-xs"
+                    title="Date début"
+                  />
+                </div>
+                <div className="relative flex items-center">
+                  <Calendar className="pointer-events-none absolute left-2.5 z-10 h-4 w-4 text-primary" />
+                  <Input
+                    type="date"
+                    value={ficheDateTo}
+                    onClick={(e) => {
+                      try {
+                        e.currentTarget.showPicker();
+                      } catch {}
+                    }}
+                    onChange={(e) => setFicheDateTo(e.target.value)}
+                    className="w-40 cursor-pointer pl-8 text-xs"
+                    title="Date fin"
+                  />
+                </div>
                 {(ficheDateFrom || ficheDateTo || ficheProductId !== "ALL") && (
                   <Button
                     type="button"

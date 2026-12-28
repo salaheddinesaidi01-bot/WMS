@@ -12,7 +12,9 @@ import {
   XCircle,
   PackagePlus,
   RotateCcw,
+  FileSpreadsheet,
 } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
 import {
   createPurchase,
   createSupplierReturn,
@@ -93,6 +95,10 @@ export function PurchasesView({
   const [payMode, setPayMode] = useState<"FULL" | "PARTIAL" | "CREDIT">("FULL");
   const [partialPaid, setPartialPaid] = useState("0");
   const [account, setAccount] = useState("Espèces");
+  const [purchaseType, setPurchaseType] = useState<"STOCK" | "EXPENSE">("STOCK");
+  const [expenseLabel, setExpenseLabel] = useState("");
+  const [expenseCategory, setExpenseCategory] = useState("Emballages & Fournitures");
+  const [expenseAmount, setExpenseAmount] = useState("");
   const [notes, setNotes] = useState("");
   type PurchaseLineForm = {
     mode: "EXISTING" | "NEW";
@@ -280,60 +286,6 @@ export function PurchasesView({
     }));
   }, [initialPurchases, search, supplierFilter]);
 
-  const supplierStats = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return suppliers
-      .map((s) => {
-        const supPurchases = initialPurchases.filter(
-          (p) =>
-            p.status !== "CANCELLED" &&
-            (p.supplierId === s.id || (p.supplierPhone && p.supplierPhone === s.phone))
-        );
-        let totalQty = 0;
-        let totalAmount = 0;
-        let amountPaid = 0;
-        const prodMap = new Map<
-          string,
-          { sku: string; title: string; qty: number; lastCost: number }
-        >();
-        for (const p of supPurchases) {
-          totalAmount += p.totalAmount;
-          amountPaid += p.amountPaid;
-          for (const it of p.items) {
-            totalQty += it.quantity;
-            const ex = prodMap.get(it.productId);
-            if (!ex) {
-              prodMap.set(it.productId, {
-                sku: it.productSku,
-                title: it.title,
-                qty: it.quantity,
-                lastCost: it.unitCost,
-              });
-            } else {
-              ex.qty += it.quantity;
-            }
-          }
-        }
-        return {
-          ...s,
-          purchasesCount: supPurchases.length,
-          totalQty,
-          totalAmount,
-          amountPaid,
-          debt: Math.max(0, totalAmount - amountPaid),
-          products: Array.from(prodMap.values()),
-        };
-      })
-      .filter((s) => {
-        if (!q) return true;
-        return (
-          s.name.toLowerCase().includes(q) ||
-          s.phone.toLowerCase().includes(q) ||
-          s.address.toLowerCase().includes(q)
-        );
-      });
-  }, [suppliers, initialPurchases, search]);
-
   const kpis = useMemo(() => {
     const active = initialPurchases.filter((p) => p.status !== "CANCELLED");
     const total = active.reduce((s, p) => s + p.totalAmount, 0);
@@ -343,12 +295,15 @@ export function PurchasesView({
   }, [initialPurchases, suppliers.length]);
 
   const computedTotal = useMemo(() => {
+    if (purchaseType === "EXPENSE") {
+      return Math.max(0, Number(expenseAmount) || 0);
+    }
     return lines.reduce((sum, l) => {
       const q = Number(l.quantity) || 0;
       const c = Number(l.unitCost) || 0;
       return sum + q * c;
     }, 0);
-  }, [lines]);
+  }, [purchaseType, expenseAmount, lines]);
 
   function handleSelectSupplier(id: string) {
     setSelectedSupplierId(id);
@@ -359,24 +314,6 @@ export function PurchasesView({
     setSupplierAddress(s.address);
   }
 
-  function openSupplierModal(s?: SupplierDTO) {
-    if (s) {
-      setEditingSupId(s.id);
-      setSupFormName(s.name);
-      setSupFormPhone(s.phone);
-      setSupFormAddress(s.address);
-      setSupFormRc(s.rc);
-      setSupFormNif(s.nif);
-    } else {
-      setEditingSupId(undefined);
-      setSupFormName("");
-      setSupFormPhone("");
-      setSupFormAddress("");
-      setSupFormRc("");
-      setSupFormNif("");
-    }
-    setSupModalOpen(true);
-  }
 
   function handleSaveSupplier(e: React.FormEvent) {
     e.preventDefault();
@@ -400,6 +337,10 @@ export function PurchasesView({
   }
 
   function resetForm() {
+    setPurchaseType("STOCK");
+    setExpenseLabel("");
+    setExpenseCategory("Emballages & Fournitures");
+    setExpenseAmount("");
     setSupplierMode("NONE");
     setSelectedSupplierId("");
     setSupplierName("");
@@ -429,12 +370,27 @@ export function PurchasesView({
       showErpToast("err", msg);
       return;
     }
-    for (const l of lines) {
-      if (l.mode === "NEW" && !l.newName.trim()) {
-        const msg = "Veuillez renseigner le nom du nouveau produit.";
+    if (purchaseType === "EXPENSE") {
+      if (!expenseLabel.trim()) {
+        const msg = "Indiquez la désignation de l'achat non vendu.";
         setFeedback({ type: "err", msg });
         showErpToast("err", msg);
         return;
+      }
+      if ((Number(expenseAmount) || 0) <= 0) {
+        const msg = "Le montant doit être supérieur à 0.";
+        setFeedback({ type: "err", msg });
+        showErpToast("err", msg);
+        return;
+      }
+    } else {
+      for (const l of lines) {
+        if (l.mode === "NEW" && !l.newName.trim()) {
+          const msg = "Veuillez renseigner le nom du nouveau produit.";
+          setFeedback({ type: "err", msg });
+          showErpToast("err", msg);
+          return;
+        }
       }
     }
 
@@ -451,6 +407,10 @@ export function PurchasesView({
 
     startTransition(async () => {
       const res = await createPurchase({
+        purchaseType,
+        expenseLabel: purchaseType === "EXPENSE" ? expenseLabel.trim() : undefined,
+        expenseCategory: purchaseType === "EXPENSE" ? expenseCategory : undefined,
+        expenseAmount: purchaseType === "EXPENSE" ? Number(expenseAmount) || 0 : undefined,
         supplierName: effName,
         supplierPhone: effPhone,
         supplierAddress: effAddr,
@@ -458,26 +418,29 @@ export function PurchasesView({
         amountPaid,
         account,
         notes,
-        items: lines.map((l) =>
-          l.mode === "NEW"
-            ? {
-                newProduct: {
-                  name: l.newName.trim(),
-                  category: l.newCategory.trim() || undefined,
-                  salePrice: Number(l.newSalePrice) || 0,
-                  alertLevel: Number(l.newAlertLevel) || 5,
-                },
-                quantity: Number(l.quantity) || 0,
-                unitCost: Number(l.unitCost) || 0,
-              }
-            : {
-                productId: l.productId,
-                quantity: Number(l.quantity) || 0,
-                unitCost: Number(l.unitCost) || 0,
-                salePrice: Number(l.newSalePrice) || 0,
-                alertLevel: Number(l.newAlertLevel) || 0,
-              }
-        ),
+        items:
+          purchaseType === "EXPENSE"
+            ? []
+            : lines.map((l) =>
+                l.mode === "NEW"
+                  ? {
+                      newProduct: {
+                        name: l.newName.trim(),
+                        category: l.newCategory.trim() || undefined,
+                        salePrice: Number(l.newSalePrice) || 0,
+                        alertLevel: Number(l.newAlertLevel) || 5,
+                      },
+                      quantity: Number(l.quantity) || 0,
+                      unitCost: Number(l.unitCost) || 0,
+                    }
+                  : {
+                      productId: l.productId,
+                      quantity: Number(l.quantity) || 0,
+                      unitCost: Number(l.unitCost) || 0,
+                      salePrice: Number(l.newSalePrice) || 0,
+                      alertLevel: Number(l.newAlertLevel) || 0,
+                    }
+              ),
       });
       if (!res.ok) {
         setFeedback({ type: "err", msg: res.error ?? "Erreur." });
@@ -556,17 +519,45 @@ export function PurchasesView({
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            resetForm();
-            setCreateOpen(true);
-          }}
-          className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:opacity-90"
-        >
-          <Plus className="h-4 w-4" />
-          Nouvel achat
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const date = new Date().toISOString().slice(0, 10);
+              downloadCsv(
+                `achats-${date}.csv`,
+                ["Numéro", "Fournisseur", "Téléphone", "Statut", "Paiement", "Total", "Payé", "Reste", "Date"],
+                initialPurchases.map((p) => [
+                  p.purchaseNumber,
+                  p.supplierName,
+                  p.supplierPhone,
+                  p.status,
+                  p.paymentStatus,
+                  p.totalAmount,
+                  p.amountPaid,
+                  Math.max(0, p.totalAmount - p.amountPaid),
+                  p.createdAt.slice(0, 10),
+                ])
+              );
+              showErpToast("ok", "Export Excel téléchargé.");
+            }}
+            className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+            Export Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetForm();
+              setCreateOpen(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:opacity-90"
+          >
+            <Plus className="h-4 w-4" />
+            Nouvel achat
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -730,7 +721,12 @@ export function PurchasesView({
                         {formatDateTime(p.createdAt)}
                       </td>
                       <td className="px-4 py-3 font-mono font-semibold text-foreground">
-                        {p.purchaseNumber}
+                        <div>{p.purchaseNumber}</div>
+                        {p.purchaseType === "EXPENSE" && (
+                          <span className="mt-0.5 inline-flex rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 font-sans text-[10px] font-semibold text-purple-700">
+                            Non vendu (Dépense)
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-medium text-foreground">{p.supplierName}</div>
@@ -739,7 +735,9 @@ export function PurchasesView({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-xs text-muted-foreground">
-                        {p.items.map((i) => `${i.quantity}× ${i.productSku}`).join(", ")}
+                        {p.purchaseType === "EXPENSE"
+                          ? p.notes || "Achat non vendu"
+                          : p.items.map((i) => `${i.quantity}× ${i.productSku}`).join(", ")}
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-semibold text-foreground">
                         <div>{formatCurrency(p.totalAmount, currency)}</div>
@@ -908,6 +906,43 @@ export function PurchasesView({
             )}
 
             <form onSubmit={handleCreate} className="space-y-5">
+              {/* 0. Type d'achat */}
+              <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-3.5">
+                <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Type d&apos;achat
+                </span>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setPurchaseType("STOCK")}
+                    className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
+                      purchaseType === "STOCK"
+                        ? "border-primary bg-primary/10 font-semibold text-primary"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <div>Marchandises (Stock / Revente)</div>
+                    <div className="mt-0.5 text-[11px] font-normal opacity-80">
+                      Ajoute les produits au stock et à la valeur stockée
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPurchaseType("EXPENSE")}
+                    className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
+                      purchaseType === "EXPENSE"
+                        ? "border-purple-500 bg-purple-50 font-semibold text-purple-800"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <div>Achat non vendu (Dépense interne)</div>
+                    <div className="mt-0.5 text-[11px] font-normal opacity-80">
+                      Cartons, fournitures, matériel — comptabilisé en dépense
+                    </div>
+                  </button>
+                </div>
+              </div>
+
               {/* 1. Fournisseur (optionnel) */}
               <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1056,7 +1091,61 @@ export function PurchasesView({
                 </div>
               </div>
 
-              {/* 2. Produits achetés */}
+              {/* 2. Détail selon le type d'achat */}
+              {purchaseType === "EXPENSE" ? (
+                <div className="space-y-3 rounded-xl border border-purple-200 bg-purple-50/40 p-4">
+                  <span className="block text-xs font-semibold uppercase tracking-wide text-purple-800">
+                    2. Achat non vendu (comptabilisé en Dépense)
+                  </span>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                        Désignation *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={expenseLabel}
+                        onChange={(e) => setExpenseLabel(e.target.value)}
+                        placeholder="Ex: Cartons d'emballage, papier thermique, matériel bureau..."
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                        Montant ({currency}) *
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        required
+                        value={expenseAmount}
+                        onChange={(e) => setExpenseAmount(e.target.value)}
+                        placeholder="0"
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono font-bold text-foreground"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                        Catégorie de dépense
+                      </label>
+                      <select
+                        value={expenseCategory}
+                        onChange={(e) => setExpenseCategory(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                      >
+                        <option value="Emballages & Fournitures">Emballages &amp; Fournitures</option>
+                        <option value="Matériel & Équipement">Matériel &amp; Équipement</option>
+                        <option value="Entretien & Consommables">Entretien &amp; Consommables</option>
+                        <option value="Transport & Livraison">Transport &amp; Livraison</option>
+                        <option value="Publicité & Marketing">Publicité &amp; Marketing</option>
+                        <option value="Achat non vendu">Autre achat non vendu</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              ) : (
               <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -1439,6 +1528,7 @@ export function PurchasesView({
                   ))}
                 </div>
               </div>
+              )}
 
               {/* Paiement */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
