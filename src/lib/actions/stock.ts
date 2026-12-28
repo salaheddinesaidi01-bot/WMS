@@ -6,6 +6,7 @@ import { z } from "zod";
 import { checkRole, getSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { applyWarehouseStockMovement, CodStockError } from "@/lib/cod-stock";
+import { isLossOrScrapReason } from "@/lib/production-units";
 import type { ActionResult } from "@/lib/types/cod";
 
 function revalidateStockViews() {
@@ -211,6 +212,7 @@ export async function createManualStockMovement(
 
   const d = parsed.data;
   try {
+    let loggedLossAmount = 0;
     await prisma.$transaction(async (tx) => {
       await applyWarehouseStockMovement(tx, {
         workspaceId: session.workspaceId,
@@ -222,10 +224,44 @@ export async function createManualStockMovement(
         reason: d.reason,
         note: d.note || d.reason,
       });
+
+      if (d.type === "OUT" && isLossOrScrapReason(d.reason)) {
+        const prod = await tx.product.findFirst({
+          where: { id: d.productId, workspaceId: session.workspaceId },
+          select: { sku: true, name: true, costPrice: true },
+        });
+        if (prod) {
+          const lossAmt = Math.round(Math.abs(d.quantity) * Number(prod.costPrice) * 100) / 100;
+          if (lossAmt > 0) {
+            loggedLossAmount = lossAmt;
+            await tx.codLedgerEntry.create({
+              data: {
+                workspaceId: session.workspaceId,
+                type: "EXPENSE",
+                direction: "DEBIT",
+                category: "Chutes & Pertes (Stock)",
+                account: "Stock / Perte",
+                reference: prod.sku,
+                amount: lossAmt,
+                cogs: 0,
+                entryDate: new Date(),
+                note: `${d.reason} : ${Math.abs(d.quantity)}× ${prod.name}${d.note ? ` — ${d.note}` : ""}`,
+              },
+            });
+          }
+        }
+      }
     });
 
     revalidateStockViews();
-    return { ok: true, message: "Mouvement de stock enregistré." };
+    revalidatePath("/finance");
+    return {
+      ok: true,
+      message:
+        loggedLossAmount > 0
+          ? `Sortie enregistrée et comptabilisée en Dépense (${loggedLossAmount.toLocaleString("fr-DZ")} DA).`
+          : "Mouvement de stock enregistré.",
+    };
   } catch (error) {
     if (error instanceof CodStockError) {
       return { ok: false, error: error.message };

@@ -14,6 +14,7 @@ export interface CodShellData {
     enableClientsModule: boolean;
     enableSuppliersModule: boolean;
     enablePersonnelModule: boolean;
+    enableProductionModule: boolean;
   };
   workspaces: Array<{
     id: string;
@@ -45,6 +46,7 @@ export async function getCodShellData(
           enableClientsModule: true,
           enableSuppliersModule: true,
           enablePersonnelModule: true,
+          enableProductionModule: true,
         },
       }),
       prisma.membership.findMany({
@@ -89,6 +91,7 @@ export async function getCodShellData(
       enableClientsModule: true,
       enableSuppliersModule: true,
       enablePersonnelModule: true,
+      enableProductionModule: false,
     },
     workspaces: memberships.map((m) => ({
       id: m.workspace.id,

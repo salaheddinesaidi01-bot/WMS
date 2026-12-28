@@ -137,6 +137,7 @@ model Workspace {
   enableClientsModule       Boolean  @default(true)
   enableSuppliersModule     Boolean  @default(true)
   enablePersonnelModule     Boolean  @default(true)
+  enableProductionModule    Boolean  @default(false)
   createdAt                 DateTime @default(now())
   updatedAt                 DateTime @updatedAt
 
@@ -161,6 +162,9 @@ model Workspace {
   employeeAttendances EmployeeAttendance[]
   employeeLeaves      EmployeeLeave[]
   creditNotes         CreditNote[]
+  rawMaterials         RawMaterial[]
+  rawMaterialMovements RawMaterialMovement[]
+  productionRuns       ProductionRun[]
 }
 
 model User {
@@ -216,23 +220,34 @@ model Warehouse {
 }
 
 model Product {
-  id          String    @id @default(cuid())
-  workspaceId String
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  sku         String
-  name        String
-  category    String    @default("Général")
-  costPrice   Decimal   @default(0) @db.Decimal(12, 2)
-  salePrice   Decimal   @default(0) @db.Decimal(12, 2)
-  alertLevel  Int       @default(10)
-  isActive    Boolean   @default(true)
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id                 String    @id @default(cuid())
+  workspaceId        String
+  workspace          Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sku                String
+  name               String
+  unit               String    @default("pièce")
+  category           String    @default("Général")
+  costPrice          Decimal   @default(0) @db.Decimal(12, 2)
+  salePrice          Decimal   @default(0) @db.Decimal(12, 2)
+  semiWholesalePrice Decimal   @default(0) @db.Decimal(12, 2)
+  wholesalePrice     Decimal   @default(0) @db.Decimal(12, 2)
+  alertLevel         Int       @default(10)
+  isActive           Boolean   @default(true)
+  isFinishedProduct  Boolean   @default(false)
+  isCustomProduct    Boolean   @default(false)
+  costMode           String    @default("DETAILED") // DETAILED | INCLUDED
+  laborCost          Decimal   @default(0) @db.Decimal(12, 2)
+  energyCost         Decimal   @default(0) @db.Decimal(12, 2)
+  otherCost          Decimal   @default(0) @db.Decimal(12, 2)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  stocks        WarehouseStock[]
-  movements     StockMovement[]
-  orderItems    OrderItem[]
-  purchaseItems PurchaseItem[]
+  stocks         WarehouseStock[]
+  movements      StockMovement[]
+  orderItems     OrderItem[]
+  purchaseItems  PurchaseItem[]
+  recipeItems    ProductionRecipeItem[]
+  productionRuns ProductionRun[]
 
   @@unique([workspaceId, sku])
   @@index([workspaceId, name])
@@ -330,6 +345,9 @@ model Order {
   totalCOD       Decimal     @default(0) @db.Decimal(12, 2)
   amountPaid     Decimal     @default(0) @db.Decimal(12, 2)
   paymentStatus  String      @default("PAID") // PAID, PARTIAL, UNPAID
+  priceTier      String      @default("RETAIL") // RETAIL | SEMI_WHOLESALE | WHOLESALE
+  isCustomOrder  Boolean     @default(false)
+  depositAmount  Decimal     @default(0) @db.Decimal(12, 2)
   returnedAmount Decimal     @default(0) @db.Decimal(12, 2)
   warehouseId    String?
   warehouse      Warehouse?  @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
@@ -347,12 +365,13 @@ model Order {
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
-  items        OrderItem[]
-  callAttempts CallAttempt[]
-  shipment     Shipment?
-  movements    StockMovement[]
-  codEntries   CodLedgerEntry[]
-  creditNotes  CreditNote[]
+  items          OrderItem[]
+  callAttempts   CallAttempt[]
+  shipment       Shipment?
+  movements      StockMovement[]
+  codEntries     CodLedgerEntry[]
+  creditNotes    CreditNote[]
+  productionRuns ProductionRun[]
 
   @@unique([workspaceId, orderNumber])
   @@index([workspaceId, status, createdAt])
@@ -704,4 +723,88 @@ model CreditNote {
   @@unique([workspaceId, number])
   @@index([workspaceId, partyType, createdAt])
 }
+
+// ============================================================================
+// MODE PRODUCTION : MATIÈRES PREMIÈRES, RECETTES & LOTS DE PRODUCTION
+// ============================================================================
+
+model RawMaterial {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  code        String
+  name        String
+  unit        String    @default("pièce")
+  stock       Decimal   @default(0) @db.Decimal(12, 3)
+  costPrice   Decimal   @default(0) @db.Decimal(12, 2) // PMP
+  alertLevel  Decimal   @default(10) @db.Decimal(12, 3)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  recipeItems ProductionRecipeItem[]
+  movements   RawMaterialMovement[]
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, name])
+}
+
+model RawMaterialMovement {
+  id              String         @id @default(cuid())
+  workspaceId     String
+  workspace       Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  rawMaterialId   String
+  rawMaterial     RawMaterial    @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+  purchaseId      String?
+  productionRunId String?
+  productionRun   ProductionRun? @relation(fields: [productionRunId], references: [id], onDelete: SetNull)
+  userId          String?
+  type            String         // IN | OUT
+  quantity        Decimal        @db.Decimal(12, 3)
+  unitCost        Decimal        @default(0) @db.Decimal(12, 2)
+  reason          String         @default("")
+  note            String?
+  createdAt       DateTime       @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([rawMaterialId])
+}
+
+model ProductionRecipeItem {
+  id            String      @id @default(cuid())
+  productId     String
+  product       Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  rawMaterialId String
+  rawMaterial   RawMaterial @relation(fields: [rawMaterialId], references: [id], onDelete: Restrict)
+  quantity      Decimal     @db.Decimal(12, 3)
+  unit          String      @default("pièce")
+
+  @@unique([productId, rawMaterialId])
+  @@index([productId])
+}
+
+model ProductionRun {
+  id             String    @id @default(cuid())
+  workspaceId    String
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderId        String?
+  order          Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  quantity       Int
+  mpCost         Decimal   @default(0) @db.Decimal(12, 2)
+  extraCost      Decimal   @default(0) @db.Decimal(12, 2)
+  batchExtraCost Decimal   @default(0) @db.Decimal(12, 2)
+  wasteCost      Decimal   @default(0) @db.Decimal(12, 2)
+  unitCost       Decimal   @default(0) @db.Decimal(12, 2)
+  totalCost      Decimal   @default(0) @db.Decimal(12, 2)
+  note           String?
+  createdAt      DateTime  @default(now())
+
+  mpMovements RawMaterialMovement[]
+
+  @@index([workspaceId, createdAt])
+  @@index([productId])
+  @@index([orderId])
+}
+
 

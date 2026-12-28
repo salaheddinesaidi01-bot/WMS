@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { WorkspaceRole } from "@prisma/client";
 import {
   Box,
+  Factory,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -74,6 +75,9 @@ export function Sidebar({ shell, userName, userRole }: SidebarProps) {
     },
     ...(shell.workspace.enableSuppliersModule
       ? [{ label: "Fournisseurs", href: "/fournisseurs", icon: Users }]
+      : []),
+    ...(shell.workspace.enableProductionModule
+      ? [{ label: "Produits finis", href: "/produits-finis", icon: Factory }]
       : []),
     {
       label: "Gestion de stock",

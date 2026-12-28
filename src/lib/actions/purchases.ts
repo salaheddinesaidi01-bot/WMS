@@ -12,6 +12,7 @@ export interface CreatePurchaseItemInput {
   newProduct?: {
     name: string;
     category?: string;
+    unit?: string;
     salePrice: number;
     alertLevel?: number;
   };
@@ -288,6 +289,7 @@ export async function createPurchase(
               workspaceId: session.workspaceId,
               sku,
               name: prodName,
+              unit: item.newProduct.unit?.trim() || "pièce",
               category: item.newProduct.category?.trim() || "Général",
               costPrice: unitCost,
               salePrice: Math.max(0, Number(item.newProduct.salePrice) || 0),
