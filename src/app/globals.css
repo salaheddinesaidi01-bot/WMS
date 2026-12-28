@@ -145,6 +145,23 @@
   table tbody tr {
     transition: background-color 0.1s ease;
   }
+
+  /* Make clicking anywhere on any date input open the calendar picker */
+  input[type="date"] {
+    position: relative;
+    cursor: pointer;
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
 }
 
 ::-webkit-scrollbar {

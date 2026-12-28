@@ -1,9 +1,21 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/auth";
+import { checkRole, requireSession } from "@/lib/auth";
 import type { ActionResult } from "@/lib/types/cod";
+
+const createFinanceEntrySchema = z.object({
+  kind: z.enum(["EXPENSE", "CHARGE"]),
+  category: z.string().trim().min(1, "La catégorie est obligatoire.").max(100),
+  account: z.string().trim().max(80).default("Espèces"),
+  amount: z.coerce.number().finite().positive("Le montant doit être strictement positif."),
+  entryDate: z.string().optional(),
+  note: z.string().trim().max(400).nullable().optional(),
+});
+
+const deleteFinanceEntrySchema = z.string().trim().min(1, "Identifiant requis.");
 
 export interface CreateFinanceEntryInput {
   kind: "EXPENSE" | "CHARGE";
@@ -18,21 +30,28 @@ export async function createFinanceEntry(
   input: CreateFinanceEntryInput
 ): Promise<ActionResult<{ id: string }>> {
   const session = await requireSession();
-  const amount = Number(input.amount);
+  const denied = checkRole(
+    session,
+    ["OWNER", "ADMIN"],
+    "Accès refusé : gestion financière réservée à l'administrateur."
+  );
+  if (denied) return denied;
 
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return { ok: false, error: "Le montant doit être strictement positif." };
+  const parsed = createFinanceEntrySchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Données financières invalides.",
+    };
   }
-  if (!input.category.trim()) {
-    return { ok: false, error: "La catégorie est obligatoire." };
-  }
+  const { kind, category, account, amount, entryDate, note } = parsed.data;
 
-  const parsedDate = input.entryDate ? new Date(input.entryDate) : new Date();
+  const parsedDate = entryDate ? new Date(entryDate) : new Date();
   if (Number.isNaN(parsedDate.getTime())) {
     return { ok: false, error: "Date invalide." };
   }
 
-  const prefix = input.kind === "CHARGE" ? "CHG" : "DEP";
+  const prefix = kind === "CHARGE" ? "CHG" : "DEP";
   const ref = `${prefix}-${Date.now().toString().slice(-5)}`;
 
   try {
@@ -40,15 +59,15 @@ export async function createFinanceEntry(
       const entry = await tx.codLedgerEntry.create({
         data: {
           workspaceId: session.workspaceId,
-          type: input.kind,
+          type: kind,
           direction: "DEBIT",
-          category: input.category.trim(),
-          account: input.account.trim() || "Espèces",
+          category,
+          account: account || "Espèces",
           reference: ref,
           amount,
           cogs: 0,
           entryDate: parsedDate,
-          note: input.note?.trim() || null,
+          note: note || null,
         },
         select: { id: true },
       });
@@ -61,8 +80,8 @@ export async function createFinanceEntry(
           entityType: "CodLedgerEntry",
           entityId: entry.id,
           afterData: {
-            kind: input.kind,
-            category: input.category,
+            kind,
+            category,
             amount,
             reference: ref,
           },
@@ -85,11 +104,22 @@ export async function createFinanceEntry(
 
 export async function deleteFinanceEntry(entryId: string): Promise<ActionResult> {
   const session = await requireSession();
+  const denied = checkRole(
+    session,
+    ["OWNER", "ADMIN"],
+    "Accès refusé : suppression financière réservée à l'administrateur."
+  );
+  if (denied) return denied;
+
+  const parsedId = deleteFinanceEntrySchema.safeParse(entryId);
+  if (!parsedId.success) {
+    return { ok: false, error: "Écriture invalide." };
+  }
 
   try {
     await prisma.$transaction(async (tx) => {
       const entry = await tx.codLedgerEntry.findFirst({
-        where: { id: entryId, workspaceId: session.workspaceId },
+        where: { id: parsedId.data, workspaceId: session.workspaceId },
       });
       if (!entry) {
         throw new Error("Écriture introuvable.");

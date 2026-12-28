@@ -30,6 +30,7 @@ export interface PurchaseDTO {
   warehouseId: string | null;
   warehouseName: string | null;
   status: PurchaseStatus;
+  purchaseType: string;
   paymentStatus: PurchasePaymentStatus;
   totalAmount: number;
   amountPaid: number;
@@ -80,6 +81,7 @@ export async function getPurchases(workspaceId: string): Promise<PurchaseDTO[]> 
     warehouseId: row.warehouseId,
     warehouseName: row.warehouse?.name ?? null,
     status: row.status,
+    purchaseType: row.purchaseType || "STOCK",
     paymentStatus: row.paymentStatus,
     totalAmount: Number(row.totalAmount),
     amountPaid: Number(row.amountPaid),

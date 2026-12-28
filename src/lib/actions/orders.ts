@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { CourierProvider, OrderSource, OrderStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/auth";
+import { checkRole, requireSession } from "@/lib/auth";
 import { applyWarehouseStockMovement, CodStockError } from "@/lib/cod-stock";
 import { findWilayaByInput } from "@/lib/wilayas";
 import type { ActionResult } from "@/lib/types/cod";
@@ -114,6 +114,8 @@ export async function createCodOrder(
   input: CreateCodOrderInput
 ): Promise<ActionResult<{ id: string; orderNumber: string }>> {
   const session = await requireSession();
+  const denied = checkRole(session, ["OWNER", "ADMIN", "CONFIRMATRICE", "PREPARATEUR"]);
+  if (denied) return denied;
 
   const customerName = input.customerName.trim();
   const customerPhone = input.customerPhone.trim();
@@ -326,6 +328,8 @@ export async function importOrdersCsv(
   warehouseId?: string | null
 ): Promise<ActionResult<CsvImportSummary>> {
   const session = await requireSession();
+  const denied = checkRole(session, ["OWNER", "ADMIN", "CONFIRMATRICE", "PREPARATEUR"]);
+  if (denied) return denied;
 
   if (!rows || rows.length === 0) {
     return { ok: false, error: "Aucune ligne à importer." };
@@ -474,6 +478,8 @@ export async function transitionOrderStatus(
   note?: string | null
 ): Promise<ActionResult<{ status: OrderStatus; stockReserved: boolean; stockDeducted: boolean }>> {
   const session = await requireSession();
+  const denied = checkRole(session, ["OWNER", "ADMIN", "CONFIRMATRICE", "PREPARATEUR"]);
+  if (denied) return denied;
 
   try {
     const updated = await prisma.$transaction(async (tx) => {
@@ -707,6 +713,12 @@ export async function transitionOrderStatus(
 
 export async function deleteDraftOrder(orderId: string): Promise<ActionResult> {
   const session = await requireSession();
+  const denied = checkRole(
+    session,
+    ["OWNER", "ADMIN"],
+    "Accès refusé : suppression de commande réservée à l'administrateur."
+  );
+  if (denied) return denied;
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -760,6 +772,8 @@ export async function recordClientOrderPayment(input: {
   note?: string | null;
 }): Promise<ActionResult<{ newPaid: number; paymentStatus: string }>> {
   const session = await requireSession();
+  const denied = checkRole(session, ["OWNER", "ADMIN", "CONFIRMATRICE", "PREPARATEUR"]);
+  if (denied) return denied;
   const amount = Number(input.amount);
   if (!Number.isFinite(amount) || amount <= 0) {
     return { ok: false, error: "Le montant doit être supérieur à 0." };
@@ -831,6 +845,8 @@ export async function createClientReturn(input: {
   refundAccount?: string;
 }): Promise<ActionResult<{ creditNoteNumber: string; totalAmount: number }>> {
   const session = await requireSession();
+  const denied = checkRole(session, ["OWNER", "ADMIN", "CONFIRMATRICE", "PREPARATEUR"]);
+  if (denied) return denied;
   const reason = input.reason.trim() || "Retour client";
   const validItems = input.items.filter(
     (i) => i.productId && Number.isInteger(Number(i.quantity)) && Number(i.quantity) > 0

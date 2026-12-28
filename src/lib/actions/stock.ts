@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { getSession } from "@/lib/auth";
+import { checkRole, getSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { applyWarehouseStockMovement, CodStockError } from "@/lib/cod-stock";
 import type { ActionResult } from "@/lib/types/cod";
@@ -31,6 +31,8 @@ export async function createCodProduct(
 ): Promise<ActionResult<{ id: string }>> {
   const session = await getSession();
   if (!session) return { ok: false, error: "Session expirée." };
+  const denied = checkRole(session, ["OWNER", "ADMIN", "PREPARATEUR"]);
+  if (denied) return denied;
 
   const parsed = productSchema.safeParse(input);
   if (!parsed.success) {
@@ -119,6 +121,8 @@ export async function updateCodProduct(
 ): Promise<ActionResult> {
   const session = await getSession();
   if (!session) return { ok: false, error: "Session expirée." };
+  const denied = checkRole(session, ["OWNER", "ADMIN", "PREPARATEUR"]);
+  if (denied) return denied;
 
   const parsed = productSchema.omit({ initialStock: true, warehouseId: true }).safeParse(input);
   if (!parsed.success) {
@@ -158,6 +162,12 @@ export async function updateCodProduct(
 export async function deleteCodProduct(id: string): Promise<ActionResult> {
   const session = await getSession();
   if (!session) return { ok: false, error: "Session expirée." };
+  const denied = checkRole(
+    session,
+    ["OWNER", "ADMIN"],
+    "Accès refusé : suppression de produit réservée à l'administrateur."
+  );
+  if (denied) return denied;
 
   try {
     await prisma.product.deleteMany({
@@ -188,6 +198,8 @@ export async function createManualStockMovement(
 ): Promise<ActionResult> {
   const session = await getSession();
   if (!session) return { ok: false, error: "Session expirée." };
+  const denied = checkRole(session, ["OWNER", "ADMIN", "PREPARATEUR"]);
+  if (denied) return denied;
 
   const parsed = manualMovementSchema.safeParse(input);
   if (!parsed.success) {
@@ -233,6 +245,8 @@ export async function createWarehouse(
 ): Promise<ActionResult> {
   const session = await getSession();
   if (!session) return { ok: false, error: "Session expirée." };
+  const denied = checkRole(session, ["OWNER", "ADMIN", "PREPARATEUR"]);
+  if (denied) return denied;
 
   const parsed = warehouseSchema.safeParse(input);
   if (!parsed.success) {

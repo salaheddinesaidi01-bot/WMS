@@ -2,13 +2,16 @@
 
 import React, { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, AlertCircle, Save, Upload, Trash2 } from "lucide-react";
+import { CheckCircle2, AlertCircle, Download, HardDrive, RefreshCw, Save, Upload, Trash2 } from "lucide-react";
 import { updateWorkspaceSettings } from "@/lib/actions/settings";
 import { ThemeSwitcher } from "@/components/layout/theme-switcher";
 import { showErpToast } from "@/components/ui/erp-toast";
 import { ERP_PROFILES, type ErpProfitMode, type ErpProfileKey } from "@/lib/erp-config";
+import type { BackupFileInfo } from "@/lib/backup";
 
 interface SettingsViewProps {
+  isOwner?: boolean;
+  initialBackups?: BackupFileInfo[];
   initial: {
     storeName: string;
     phone: string;
@@ -32,9 +35,67 @@ interface SettingsViewProps {
   };
 }
 
-export function SettingsView({ initial }: SettingsViewProps) {
+export function SettingsView({
+  initial,
+  isOwner = false,
+  initialBackups = [],
+}: SettingsViewProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [backups, setBackups] = useState<BackupFileInfo[]>(initialBackups);
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  async function handleRunAutoBackup() {
+    setBackupBusy(true);
+    try {
+      const res = await fetch("/api/backup/auto", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        showErpToast("err", data.error ?? "Erreur lors de la sauvegarde.");
+        return;
+      }
+      if (Array.isArray(data.backups)) setBackups(data.backups);
+      showErpToast("ok", "Sauvegarde automatique effectuée.");
+    } catch {
+      showErpToast("err", "Impossible de créer la sauvegarde.");
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleRestoreBackup(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (
+      !window.confirm(
+        `Restaurer la sauvegarde « ${file.name} » ? Les données actuelles de votre boutique seront remplacées par celles du fichier.`
+      )
+    ) {
+      return;
+    }
+    setBackupBusy(true);
+    try {
+      const text = await file.text();
+      const json = JSON.parse(text);
+      const res = await fetch("/api/backup/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(json),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showErpToast("err", data.error ?? "Échec de la restauration.");
+        return;
+      }
+      showErpToast("ok", "Sauvegarde restaurée avec succès !");
+      router.refresh();
+    } catch {
+      showErpToast("err", "Fichier de sauvegarde invalide.");
+    } finally {
+      setBackupBusy(false);
+    }
+  }
 
   const [storeName, setStoreName] = useState(initial.storeName);
   const [phone, setPhone] = useState(initial.phone);
@@ -458,6 +519,104 @@ export function SettingsView({ initial }: SettingsViewProps) {
           </button>
         </div>
       </form>
+
+      {/* Section Sauvegardes automatiques (OWNER) */}
+      <div className="rounded-xl border border-border bg-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <HardDrive className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-foreground">
+                Sauvegardes automatiques
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Automatique chaque jour à 23:59 (heure d&apos;Algérie) · Dossier <code className="rounded bg-muted px-1 py-0.5 text-[10px]">backups/</code> · 30 derniers fichiers conservés
+              </p>
+            </div>
+          </div>
+          {isOwner && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={handleRunAutoBackup}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${backupBusy ? "animate-spin" : ""}`} />
+                Sauvegarder maintenant
+              </button>
+              <label
+                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-100 ${
+                  backupBusy ? "pointer-events-none opacity-50" : ""
+                }`}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Restaurer (.json)
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleRestoreBackup}
+                  className="hidden"
+                />
+              </label>
+              <a
+                href="/api/backup/export"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Télécharger (.json)
+              </a>
+            </div>
+          )}
+        </div>
+
+        {!isOwner ? (
+          <p className="text-xs text-muted-foreground">
+            La gestion et le téléchargement des sauvegardes sont réservés au propriétaire du compte.
+          </p>
+        ) : backups.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            Aucune sauvegarde enregistrée pour le moment.
+          </p>
+        ) : (
+          <div className="overflow-hidden rounded-lg border border-border">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-border bg-muted/50 text-[11px] uppercase text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2">Fichier</th>
+                  <th className="px-3 py-2">Date</th>
+                  <th className="px-3 py-2 text-right">Taille</th>
+                  <th className="px-3 py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {backups.slice(0, 10).map((b) => (
+                  <tr key={b.filename} className="hover:bg-muted/30">
+                    <td className="px-3 py-2 font-mono text-foreground">{b.filename}</td>
+                    <td className="px-3 py-2 text-muted-foreground">
+                      {new Date(b.createdAt).toLocaleString("fr-FR")}
+                    </td>
+                    <td className="px-3 py-2 text-right text-muted-foreground">
+                      {(b.sizeBytes / 1024).toFixed(1)} Ko
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <a
+                        href={`/api/backup/download?file=${encodeURIComponent(b.filename)}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
+                      >
+                        <Download className="h-3 w-3" />
+                        Télécharger
+                      </a>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

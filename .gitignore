@@ -27,7 +27,7 @@ yarn-error.log*
 Thumbs.db
 
 # Uploaded assets / backups
-/backups/*.sql
+/backups/
 /public/uploads/*
 !/public/uploads/.gitkeep
 
