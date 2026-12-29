@@ -38,6 +38,10 @@ export interface WorkspaceBackupPayload {
     employeeAbsences: unknown[];
     employeeAttendances: unknown[];
     employeeLeaves: unknown[];
+    rawMaterials: unknown[];
+    rawMaterialMovements: unknown[];
+    productionRecipeItems: unknown[];
+    productionRuns: unknown[];
   };
 }
 
@@ -71,6 +75,10 @@ export async function exportWorkspaceBackup(
     employeeAbsences,
     employeeAttendances,
     employeeLeaves,
+    rawMaterials,
+    rawMaterialMovements,
+    productionRecipeItems,
+    productionRuns,
   ] = await Promise.all([
     prisma.workspace.findUnique({ where: { id: workspaceId } }),
     prisma.warehouse.findMany({ where: { workspaceId } }),
@@ -96,6 +104,12 @@ export async function exportWorkspaceBackup(
     prisma.employeeAbsence.findMany({ where: { workspaceId } }),
     prisma.employeeAttendance.findMany({ where: { workspaceId } }),
     prisma.employeeLeave.findMany({ where: { workspaceId } }),
+    prisma.rawMaterial.findMany({ where: { workspaceId } }),
+    prisma.rawMaterialMovement.findMany({ where: { workspaceId } }),
+    prisma.productionRecipeItem.findMany({
+      where: { product: { workspaceId } },
+    }),
+    prisma.productionRun.findMany({ where: { workspaceId } }),
   ]);
 
   const data = {
@@ -117,6 +131,10 @@ export async function exportWorkspaceBackup(
     employeeAbsences,
     employeeAttendances,
     employeeLeaves,
+    rawMaterials,
+    rawMaterialMovements,
+    productionRecipeItems,
+    productionRuns,
   };
 
   return {
@@ -134,6 +152,10 @@ export async function exportWorkspaceBackup(
       codLedgerEntries: codLedgerEntries.length,
       employees: employees.length,
       creditNotes: creditNotes.length,
+      rawMaterials: rawMaterials.length,
+      rawMaterialMovements: rawMaterialMovements.length,
+      productionRecipeItems: productionRecipeItems.length,
+      productionRuns: productionRuns.length,
     },
     data,
   };

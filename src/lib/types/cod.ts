@@ -30,6 +30,8 @@ export interface ProductDTO {
   category: string;
   costPrice: number;
   salePrice: number;
+  semiWholesalePrice?: number;
+  wholesalePrice?: number;
   alertLevel: number;
   isActive: boolean;
   totalAvailable: number;
@@ -103,6 +105,9 @@ export interface OrderDTO {
   suggestedCourier: CourierProvider;
   stockReserved: boolean;
   stockDeducted: boolean;
+  priceTier?: string;
+  isCustomOrder?: boolean;
+  depositAmount?: number;
   notes: string | null;
   createdAt: string;
   items: OrderItemDTO[];

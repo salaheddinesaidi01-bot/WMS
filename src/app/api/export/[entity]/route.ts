@@ -207,6 +207,102 @@ export async function GET(
       );
     }
 
+    case "raw-materials": {
+      const items = await prisma.rawMaterial.findMany({
+        where: { workspaceId: wsId, category: "MP" },
+        orderBy: { code: "asc" },
+      });
+      return buildCsvResponse(
+        `stock-mp-${date}.csv`,
+        ["Code", "Matière première", "Unité", "Stock", "PMP (DA)", "Valeur (DA)", "Seuil alerte"],
+        items.map((m) => [
+          m.code,
+          m.name,
+          m.unit,
+          Number(m.stock),
+          Number(m.costPrice),
+          Math.round(Number(m.stock) * Number(m.costPrice) * 100) / 100,
+          Number(m.alertLevel),
+        ])
+      );
+    }
+
+    case "supplies": {
+      const items = await prisma.rawMaterial.findMany({
+        where: { workspaceId: wsId, category: "SUPPLY" },
+        orderBy: { code: "asc" },
+      });
+      return buildCsvResponse(
+        `stock-consommables-${date}.csv`,
+        ["Code", "Consommable", "Unité", "Stock", "PMP (DA)", "Valeur (DA)", "Seuil alerte"],
+        items.map((m) => [
+          m.code,
+          m.name,
+          m.unit,
+          Number(m.stock),
+          Number(m.costPrice),
+          Math.round(Number(m.stock) * Number(m.costPrice) * 100) / 100,
+          Number(m.alertLevel),
+        ])
+      );
+    }
+
+    case "finished-products": {
+      const products = await prisma.product.findMany({
+        where: { workspaceId: wsId, isFinishedProduct: true },
+        include: { stocks: true },
+        orderBy: { sku: "asc" },
+      });
+      return buildCsvResponse(
+        `produits-finis-${date}.csv`,
+        ["Référence", "Produit fini", "Unité", "Sur mesure", "Coût revient", "Prix détail", "Prix demi-gros", "Prix gros", "Stock disponible", "Valeur stock (DA)"],
+        products.map((p) => {
+          const qty = p.stocks.reduce((s, st) => s + st.quantityAvailable, 0);
+          return [
+            p.sku,
+            p.name,
+            p.unit,
+            p.isCustomProduct ? "Oui" : "Non",
+            Number(p.costPrice),
+            Number(p.salePrice),
+            Number(p.semiWholesalePrice ?? 0),
+            Number(p.wholesalePrice ?? 0),
+            qty,
+            Math.round(qty * Number(p.costPrice) * 100) / 100,
+          ];
+        })
+      );
+    }
+
+    case "production-runs": {
+      const runs = await prisma.productionRun.findMany({
+        where: { workspaceId: wsId },
+        include: {
+          product: { select: { sku: true, name: true, unit: true } },
+          order: { select: { orderNumber: true, customerName: true } },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      return buildCsvResponse(
+        `lots-production-${date}.csv`,
+        ["Date", "Référence", "Produit", "Quantité", "Unité", "Commande liée", "Coût MP", "Charges", "Chutes", "Coût total", "Coût unitaire", "Note"],
+        runs.map((r) => [
+          r.createdAt.toISOString().slice(0, 10),
+          r.product.sku,
+          r.product.name,
+          r.quantity,
+          r.product.unit,
+          r.order ? `${r.order.orderNumber} (${r.order.customerName})` : "",
+          Number(r.mpCost),
+          Number(r.extraCost) + Number(r.batchExtraCost),
+          Number(r.wasteCost),
+          Number(r.totalCost),
+          Number(r.unitCost),
+          r.note ?? "",
+        ])
+      );
+    }
+
     default:
       return NextResponse.json({ error: "Module d'export inconnu." }, { status: 400 });
   }

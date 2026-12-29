@@ -82,8 +82,52 @@ const EXCEL_OPTIONS: ExportOption[] = [
   },
 ];
 
-export function DashboardExportButton({ isOwner = false }: { isOwner?: boolean }) {
+const PRODUCTION_EXCEL_OPTIONS: ExportOption[] = [
+  {
+    key: "raw-materials",
+    label: "Stock MP",
+    desc: "Matières premières, unités, PMP & valeur",
+    href: "/api/export/raw-materials",
+    icon: Package,
+    tone: "text-teal-700 bg-teal-50",
+  },
+  {
+    key: "supplies",
+    label: "Consommables",
+    desc: "Stock achats / consommables & valeur",
+    href: "/api/export/supplies",
+    icon: Package,
+    tone: "text-sky-700 bg-sky-50",
+  },
+  {
+    key: "finished-products",
+    label: "Produits finis",
+    desc: "Références PF, coûts, tarifs & stock",
+    href: "/api/export/finished-products",
+    icon: Package,
+    tone: "text-violet-700 bg-violet-50",
+  },
+  {
+    key: "production-runs",
+    label: "Lots de production",
+    desc: "Historique des fabrications & coûts",
+    href: "/api/export/production-runs",
+    icon: FileSpreadsheet,
+    tone: "text-amber-700 bg-amber-50",
+  },
+];
+
+export function DashboardExportButton({
+  isOwner = false,
+  isProductionMode = false,
+}: {
+  isOwner?: boolean;
+  isProductionMode?: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const options = isProductionMode
+    ? [...EXCEL_OPTIONS, ...PRODUCTION_EXCEL_OPTIONS]
+    : EXCEL_OPTIONS;
 
   return (
     <>
@@ -125,7 +169,7 @@ export function DashboardExportButton({ isOwner = false }: { isOwner?: boolean }
             </div>
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {EXCEL_OPTIONS.map((opt) => {
+              {options.map((opt) => {
                 const Icon = opt.icon;
                 return (
                   <a

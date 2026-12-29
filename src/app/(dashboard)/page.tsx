@@ -72,7 +72,9 @@ export default async function CodDashboardPage() {
   const session = await requireSession();
   const wsId = session.workspaceId;
 
-  const [workspace, orders, warehouseStocks, finance, auditLogs, personnel, rawMaterials] =
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const [workspace, orders, warehouseStocks, finance, auditLogs, personnel, rawMaterials, lossEntries] =
     await Promise.all([
       prisma.workspace.findUnique({
         where: { id: wsId },
@@ -119,14 +121,24 @@ export default async function CodDashboardPage() {
         where: { workspaceId: wsId, category: "MP" },
         select: { id: true, stock: true, costPrice: true },
       }),
+      prisma.codLedgerEntry.findMany({
+        where: {
+          workspaceId: wsId,
+          entryDate: { gte: monthStart },
+          category: { startsWith: "Chutes & Pertes" },
+        },
+        select: { amount: true },
+      }),
     ]);
 
   const isProductionMode = Boolean(workspace?.enableProductionModule);
   const mpStockValue = isProductionMode
     ? rawMaterials.reduce((s, m) => s + Number(m.stock) * Number(m.costPrice), 0)
     : 0;
+  const lossMonthTotal = isProductionMode
+    ? lossEntries.reduce((s, e) => s + Number(e.amount), 0)
+    : 0;
   const currency = workspace?.currency ?? "DZD";
-  const now = new Date();
   const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const currentMonthStats = finance.monthlySummary.find(
     (m) => m.monthKey === currentMonthKey
@@ -206,7 +218,10 @@ export default async function CodDashboardPage() {
         description={`${workspace?.storeName ?? "Mon entreprise"} — Ventes, valeur stockée et bénéfice réel mensuel.`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <DashboardExportButton isOwner={hasRole(session, ["OWNER"])} />
+            <DashboardExportButton
+              isOwner={hasRole(session, ["OWNER"])}
+              isProductionMode={isProductionMode}
+            />
             <Button asChild variant="outline" size="sm">
               <Link href="/finance">
                 <Wallet className="mr-1.5 h-3.5 w-3.5" />
@@ -371,6 +386,22 @@ export default async function CodDashboardPage() {
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {pfStockUnits} unité(s) · {pfProductIds.size} produit(s) fini(s)
+                </p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Chutes &amp; Pertes du mois
+                </CardTitle>
+                <AlertTriangle className="h-4 w-4 text-rose-600" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold tabular-nums text-rose-600">
+                  {formatCurrency(lossMonthTotal, currency)}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {lossEntries.length} écriture(s) · {currentMonthKey}
                 </p>
               </CardContent>
             </Card>

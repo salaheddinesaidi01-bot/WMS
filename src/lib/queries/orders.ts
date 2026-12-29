@@ -64,6 +64,9 @@ export async function getOrders(workspaceId: string): Promise<OrderDTO[]> {
     suggestedCourier: row.suggestedCourier,
     stockReserved: row.stockReserved,
     stockDeducted: row.stockDeducted,
+    priceTier: row.priceTier,
+    isCustomOrder: row.isCustomOrder,
+    depositAmount: Number(row.depositAmount ?? 0),
     notes: row.notes,
     createdAt: row.createdAt.toISOString(),
     items: row.items.map((item) => ({

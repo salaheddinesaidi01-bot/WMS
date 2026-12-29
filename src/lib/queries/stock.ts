@@ -51,6 +51,8 @@ export async function getProductsWithStock(
       category: p.category,
       costPrice: Number(p.costPrice),
       salePrice: Number(p.salePrice),
+      semiWholesalePrice: Number(p.semiWholesalePrice ?? 0),
+      wholesalePrice: Number(p.wholesalePrice ?? 0),
       alertLevel: p.alertLevel,
       isActive: p.isActive,
       totalAvailable,

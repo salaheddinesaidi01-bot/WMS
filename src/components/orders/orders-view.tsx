@@ -198,6 +198,9 @@ export function OrdersView({
   const [confirmImmediately, setConfirmImmediately] = useState(false);
   const [paymentMode, setPaymentMode] = useState<"FULL" | "PARTIAL" | "UNPAID">("FULL");
   const [amountPaidInput, setAmountPaidInput] = useState("0");
+  const [priceTier, setPriceTier] = useState<"RETAIL" | "SEMI_WHOLESALE" | "WHOLESALE">("RETAIL");
+  const [isCustomOrder, setIsCustomOrder] = useState(false);
+  const [depositAmountInput, setDepositAmountInput] = useState("0");
   const [payOrder, setPayOrder] = useState<OrderDTO | null>(null);
   const [payOrderAmt, setPayOrderAmt] = useState("");
   const [payOrderAccount, setPayOrderAccount] = useState("Espèces");
@@ -373,6 +376,9 @@ export function OrdersView({
     setDiscount("0");
     setNotes("");
     setConfirmImmediately(false);
+    setPriceTier("RETAIL");
+    setIsCustomOrder(false);
+    setDepositAmountInput("0");
     const first = products[0];
     setOrderLines(
       first ? [{ productId: first.id, quantity: "1", unitPrice: String(first.salePrice) }] : []
@@ -421,6 +427,9 @@ export function OrdersView({
         notes,
         confirmImmediately,
         amountPaid: computedAmountPaid,
+        priceTier,
+        isCustomOrder,
+        depositAmount: isCustomOrder ? Math.max(0, Number(depositAmountInput) || 0) : 0,
         items: orderLines.map((l) => ({
           productId: l.productId,
           quantity: Number(l.quantity) || 0,
@@ -785,8 +794,23 @@ export function OrdersView({
                       <div className="font-mono font-semibold text-foreground">
                         {order.orderNumber}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                         <span>{ORDER_SOURCE_LABELS[order.source]}</span>
+                        {order.priceTier === "WHOLESALE" && (
+                          <span className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                            Gros
+                          </span>
+                        )}
+                        {order.priceTier === "SEMI_WHOLESALE" && (
+                          <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                            Demi-gros
+                          </span>
+                        )}
+                        {order.isCustomOrder && (
+                          <span className="rounded bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-400">
+                            Sur mesure{order.depositAmount && order.depositAmount > 0 ? ` · Ac. ${formatCurrency(order.depositAmount)}` : ""}
+                          </span>
+                        )}
                         {order.externalRef && (
                           <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
                             {order.externalRef}
@@ -1236,21 +1260,55 @@ export function OrdersView({
 
               {/* Order items */}
               <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Produits commandés
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Produits commandés
+                    </span>
+                    <select
+                      value={priceTier}
+                      onChange={(e) => {
+                        const nextTier = e.target.value as "RETAIL" | "SEMI_WHOLESALE" | "WHOLESALE";
+                        setPriceTier(nextTier);
+                        setOrderLines((prev) =>
+                          prev.map((item) => {
+                            const prod = products.find((p) => p.id === item.productId);
+                            if (!prod) return item;
+                            const nextPrice =
+                              nextTier === "WHOLESALE" && (prod.wholesalePrice ?? 0) > 0
+                                ? prod.wholesalePrice!
+                                : nextTier === "SEMI_WHOLESALE" && (prod.semiWholesalePrice ?? 0) > 0
+                                  ? prod.semiWholesalePrice!
+                                  : prod.salePrice;
+                            return { ...item, unitPrice: String(nextPrice) };
+                          })
+                        );
+                      }}
+                      className="rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground"
+                      title="Grille tarifaire"
+                    >
+                      <option value="RETAIL">Tarif Détail</option>
+                      <option value="SEMI_WHOLESALE">Tarif Demi-gros</option>
+                      <option value="WHOLESALE">Tarif Gros</option>
+                    </select>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
                       const first = products[0];
                       if (!first) return;
+                      const unitPrice =
+                        priceTier === "WHOLESALE" && (first.wholesalePrice ?? 0) > 0
+                          ? first.wholesalePrice!
+                          : priceTier === "SEMI_WHOLESALE" && (first.semiWholesalePrice ?? 0) > 0
+                            ? first.semiWholesalePrice!
+                            : first.salePrice;
                       setOrderLines((prev) => [
                         ...prev,
                         {
                           productId: first.id,
                           quantity: "1",
-                          unitPrice: String(first.salePrice),
+                          unitPrice: String(unitPrice),
                         },
                       ]);
                     }}
@@ -1272,13 +1330,20 @@ export function OrdersView({
                         value={line.productId}
                         onChange={(e) => {
                           const prod = products.find((p) => p.id === e.target.value);
+                          const nextPrice = prod
+                            ? priceTier === "WHOLESALE" && (prod.wholesalePrice ?? 0) > 0
+                              ? prod.wholesalePrice!
+                              : priceTier === "SEMI_WHOLESALE" && (prod.semiWholesalePrice ?? 0) > 0
+                                ? prod.semiWholesalePrice!
+                                : prod.salePrice
+                            : null;
                           setOrderLines((prev) =>
                             prev.map((item, idx) =>
                               idx === index
                                 ? {
                                     ...item,
                                     productId: e.target.value,
-                                    unitPrice: prod ? String(prod.salePrice) : item.unitPrice,
+                                    unitPrice: nextPrice !== null ? String(nextPrice) : item.unitPrice,
                                   }
                                 : item
                             )
@@ -1440,6 +1505,38 @@ export function OrdersView({
                   <p className="text-[11px] font-medium text-rose-600">
                     Le reste à payer sera enregistré en <strong>Dette client (Créance)</strong> dans Ventes et Gestion financière.
                   </p>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+                <label className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isCustomOrder}
+                    onChange={(e) => setIsCustomOrder(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  <span>
+                    Commande sur mesure{" "}
+                    <span className="text-xs text-muted-foreground">
+                      (liable à la fabrication dans Produits finis)
+                    </span>
+                  </span>
+                </label>
+                {isCustomOrder && (
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                      Acompte convenu (DA)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={depositAmountInput}
+                      onChange={(e) => setDepositAmountInput(e.target.value)}
+                      placeholder="0"
+                      className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-mono text-foreground"
+                    />
+                  </div>
                 )}
               </div>
 

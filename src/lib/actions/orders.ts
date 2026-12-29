@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { checkRole, requireSession } from "@/lib/auth";
 import { applyWarehouseStockMovement, CodStockError } from "@/lib/cod-stock";
 import { findWilayaByInput } from "@/lib/wilayas";
+import { getPriceForTier } from "@/lib/production-units";
 import type { ActionResult } from "@/lib/types/cod";
 
 export interface CreateOrderItemInput {
@@ -34,6 +35,9 @@ export interface CreateCodOrderInput {
   items: CreateOrderItemInput[];
   confirmImmediately?: boolean;
   amountPaid?: number;
+  priceTier?: "RETAIL" | "SEMI_WHOLESALE" | "WHOLESALE";
+  isCustomOrder?: boolean;
+  depositAmount?: number;
 }
 
 export interface CsvOrderRowInput {
@@ -183,7 +187,14 @@ export async function createCodOrder(
         const unitPrice =
           item.unitPrice !== undefined && Number.isFinite(Number(item.unitPrice))
             ? Math.max(0, Number(item.unitPrice))
-            : Number(product.salePrice);
+            : getPriceForTier(
+                {
+                  salePrice: Number(product.salePrice),
+                  semiWholesalePrice: Number(product.semiWholesalePrice ?? 0),
+                  wholesalePrice: Number(product.wholesalePrice ?? 0),
+                },
+                input.priceTier ?? "RETAIL"
+              );
         const totalLine = qty * unitPrice;
         subtotal += totalLine;
         preparedItems.push({
@@ -201,6 +212,15 @@ export async function createCodOrder(
           ? Number(input.amountPaid)
           : totalCOD;
       const amountPaid = Math.min(totalCOD, Math.max(0, rawPaid));
+      const depositAmount = Math.min(
+        totalCOD,
+        Math.max(0, Number(input.depositAmount ?? 0) || 0)
+      );
+      const priceTier =
+        input.priceTier === "WHOLESALE" || input.priceTier === "SEMI_WHOLESALE"
+          ? input.priceTier
+          : "RETAIL";
+      const isCustomOrder = Boolean(input.isCustomOrder);
       const paymentStatus =
         amountPaid >= totalCOD ? "PAID" : amountPaid > 0 ? "PARTIAL" : "UNPAID";
       const orderNumber = await allocateOrderNumber(tx, session.workspaceId);
@@ -264,6 +284,9 @@ export async function createCodOrder(
           totalCOD,
           amountPaid,
           paymentStatus,
+          priceTier,
+          isCustomOrder,
+          depositAmount,
           warehouseId,
           suggestedCourier: input.suggestedCourier ?? "YALIDINE",
           stockReserved: Boolean(input.confirmImmediately),

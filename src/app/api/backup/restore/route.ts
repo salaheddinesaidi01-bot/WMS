@@ -43,6 +43,10 @@ export async function POST(request: NextRequest) {
 
     await prisma.$transaction(async (tx) => {
       // Clear current workspace business records (respecting FK order)
+      await tx.rawMaterialMovement.deleteMany({ where: { workspaceId: wsId } });
+      await tx.productionRecipeItem.deleteMany({ where: { product: { workspaceId: wsId } } });
+      await tx.productionRun.deleteMany({ where: { workspaceId: wsId } });
+      await tx.rawMaterial.deleteMany({ where: { workspaceId: wsId } });
       await tx.creditNote.deleteMany({ where: { workspaceId: wsId } });
       await tx.codLedgerEntry.deleteMany({ where: { workspaceId: wsId } });
       await tx.stockMovement.deleteMany({ where: { workspaceId: wsId } });
@@ -85,6 +89,7 @@ export async function POST(request: NextRequest) {
             enableClientsModule: Boolean(ws.enableClientsModule ?? true),
             enableSuppliersModule: Boolean(ws.enableSuppliersModule ?? true),
             enablePersonnelModule: Boolean(ws.enablePersonnelModule ?? true),
+            enableProductionModule: Boolean(ws.enableProductionModule ?? false),
           },
         });
       }
@@ -199,6 +204,30 @@ export async function POST(request: NextRequest) {
       if (arr("employeeLeaves").length) {
         await tx.employeeLeave.createMany({
           data: withWs(arr("employeeLeaves"), ["startDate", "endDate", "createdAt"]) as never,
+          skipDuplicates: true,
+        });
+      }
+      if (arr("rawMaterials").length) {
+        await tx.rawMaterial.createMany({
+          data: withWs(arr("rawMaterials"), ["createdAt", "updatedAt"]) as never,
+          skipDuplicates: true,
+        });
+      }
+      if (arr("productionRecipeItems").length) {
+        await tx.productionRecipeItem.createMany({
+          data: arr("productionRecipeItems") as never,
+          skipDuplicates: true,
+        });
+      }
+      if (arr("productionRuns").length) {
+        await tx.productionRun.createMany({
+          data: withWs(arr("productionRuns"), ["createdAt"]) as never,
+          skipDuplicates: true,
+        });
+      }
+      if (arr("rawMaterialMovements").length) {
+        await tx.rawMaterialMovement.createMany({
+          data: withWs(arr("rawMaterialMovements"), ["createdAt"]) as never,
           skipDuplicates: true,
         });
       }

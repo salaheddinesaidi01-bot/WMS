@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getPersonnelData } from "@/lib/queries/personnel";
@@ -7,21 +8,23 @@ export const dynamic = "force-dynamic";
 
 export default async function PersonnelPage() {
   const session = await requireSession();
-  const [data, workspace] = await Promise.all([
-    getPersonnelData(session.workspaceId),
-    prisma.workspace.findUnique({
-      where: { id: session.workspaceId },
-      select: {
-        currency: true,
-        storeName: true,
-        name: true,
-        address: true,
-        phone: true,
-        rc: true,
-        nif: true,
-      },
-    }),
-  ]);
+  const workspace = await prisma.workspace.findUnique({
+    where: { id: session.workspaceId },
+    select: {
+      currency: true,
+      enablePersonnelModule: true,
+      storeName: true,
+      name: true,
+      address: true,
+      phone: true,
+      rc: true,
+      nif: true,
+    },
+  });
+  if (workspace && !workspace.enablePersonnelModule) {
+    redirect("/");
+  }
+  const data = await getPersonnelData(session.workspaceId);
 
   return (
     <PersonnelView
