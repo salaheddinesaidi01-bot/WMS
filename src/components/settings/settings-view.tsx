@@ -419,41 +419,45 @@ export function SettingsView({
           </div>
         </div>
 
-        {/* Modes de travail flexibles */}
+        {/* Mode d'activité verrouillé après l'installation */}
         <div className="space-y-4 border-t border-border pt-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-foreground">Modes de travail</h2>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => applyProfile("SOLO")}
-                className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
-              >
-                Boutique / Détail
-              </button>
-              <button
-                type="button"
-                onClick={() => applyProfile("RESELLER")}
-                className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
-              >
-                Revendeur (Achat-Revente)
-              </button>
-              <button
-                type="button"
-                onClick={() => applyProfile("PME")}
-                className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
-              >
-                Grossiste / Demi-gros (PME)
-              </button>
-              <button
-                type="button"
-                onClick={() => applyProfile("PRODUCTION")}
-                className="rounded-lg border border-teal-300 bg-teal-50/50 px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-100/70 dark:border-teal-800 dark:bg-teal-950/30 dark:text-teal-300"
-              >
-                Production (MP)
-              </button>
-            </div>
-          </div>
+          {(() => {
+            const activeKey: ErpProfileKey = initial.enableProductionModule
+              ? "PRODUCTION"
+              : initial.enableClientsModule && initial.enablePersonnelModule
+                ? "PME"
+                : initial.enableSuppliersModule
+                  ? "RESELLER"
+                  : "SOLO";
+            const activeProfile = ERP_PROFILES[activeKey];
+            return (
+              <div className="rounded-xl border border-border bg-muted/40 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-foreground">
+                      Mode actif : {activeProfile.label}
+                    </h2>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {activeProfile.description}
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                    Verrouillé à l&apos;installation
+                  </span>
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {activeProfile.includes.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-md bg-card px-2 py-0.5 text-[11px] font-medium text-foreground/80 border border-border"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm">
             <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 cursor-pointer">
@@ -498,41 +502,6 @@ export function SettingsView({
                   : "Option B : déduit directement les achats payés du mois, sans tenir compte du stock restant."}
               </p>
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-sm">
-            <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 cursor-pointer">
-              <span className="text-xs font-medium">Module Clients &amp; Retours</span>
-              <input
-                type="checkbox"
-                checked={enableClientsModule}
-                onChange={(e) => setEnableClientsModule(e.target.checked)}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 cursor-pointer">
-              <span className="text-xs font-medium">Module Fournisseurs</span>
-              <input
-                type="checkbox"
-                checked={enableSuppliersModule}
-                onChange={(e) => setEnableSuppliersModule(e.target.checked)}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 cursor-pointer">
-              <span className="text-xs font-medium">Module Personnel</span>
-              <input
-                type="checkbox"
-                checked={enablePersonnelModule}
-                onChange={(e) => setEnablePersonnelModule(e.target.checked)}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-3 rounded-lg border border-teal-300 bg-teal-50/40 dark:bg-teal-950/20 px-3.5 py-2.5 cursor-pointer">
-              <span className="text-xs font-semibold text-teal-800 dark:text-teal-300">Mode Production (MP &amp; Produits finis)</span>
-              <input
-                type="checkbox"
-                checked={enableProductionModule}
-                onChange={(e) => setEnableProductionModule(e.target.checked)}
-              />
-            </label>
           </div>
         </div>
 

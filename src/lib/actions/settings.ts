@@ -97,18 +97,6 @@ export async function updateWorkspaceSettings(
         ...(data.profitMode !== undefined && {
           profitMode: data.profitMode,
         }),
-        ...(data.enableClientsModule !== undefined && {
-          enableClientsModule: data.enableClientsModule,
-        }),
-        ...(data.enableSuppliersModule !== undefined && {
-          enableSuppliersModule: data.enableSuppliersModule,
-        }),
-        ...(data.enablePersonnelModule !== undefined && {
-          enablePersonnelModule: data.enablePersonnelModule,
-        }),
-        ...(data.enableProductionModule !== undefined && {
-          enableProductionModule: data.enableProductionModule,
-        }),
       },
     });
 
