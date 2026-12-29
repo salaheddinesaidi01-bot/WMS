@@ -171,10 +171,10 @@ export function SuppliesPanel({ supplies, movements }: Props) {
           <Box className="h-5 w-5 text-purple-600" />
           <div>
             <h2 className="text-lg font-bold tracking-tight">
-              Stock Achats (Emballages &amp; Fournitures)
+              Stock Achats / Consommables
             </h2>
             <p className="text-xs text-muted-foreground">
-              Cartons, sacs, scotch, papier thermique, étiquettes… — Valeur :{" "}
+              Consommables, fournitures, emballages, pièces d&apos;entretien… — Valeur :{" "}
               <strong className="tabular-nums">{formatCurrency(totalValue)}</strong>
             </p>
           </div>
@@ -203,7 +203,7 @@ export function SuppliesPanel({ supplies, movements }: Props) {
             onClick={() => openAddModal()}
             className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 py-2 text-xs font-semibold text-white hover:bg-purple-700"
           >
-            <Plus className="h-3.5 w-3.5" /> Emballage / Fourniture
+            <Plus className="h-3.5 w-3.5" /> Consommable
           </button>
         </div>
       </div>

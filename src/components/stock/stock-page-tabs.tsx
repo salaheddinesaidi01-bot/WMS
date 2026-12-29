@@ -70,7 +70,7 @@ export function StockPageTabs({
             )}
           >
             <Box className="h-3.5 w-3.5" />
-            Stock Achats / Emballages ({supplies.length})
+            Stock Achats / Consommables ({supplies.length})
           </button>
           {enableProductionModule && (
             <button
