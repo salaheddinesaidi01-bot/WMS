@@ -159,6 +159,9 @@ export default async function CodDashboardPage() {
 
   let totalStockValue = 0;
   let totalStockUnits = 0;
+  let achatStockValue = 0;
+  let achatStockUnits = 0;
+  const achatProductIds = new Set<string>();
   let pfStockValue = 0;
   let pfStockUnits = 0;
   const pfProductIds = new Set<string>();
@@ -172,6 +175,10 @@ export default async function CodDashboardPage() {
       pfStockValue += val;
       pfStockUnits += units;
       pfProductIds.add(ws.product.id);
+    } else {
+      achatStockValue += val;
+      achatStockUnits += units;
+      achatProductIds.add(ws.product.id);
     }
     const prev = stockByProduct.get(ws.product.id);
     if (prev) {
@@ -216,8 +223,12 @@ export default async function CodDashboardPage() {
         }
       />
 
-      {/* 6 KPIs : Finance Mensuelle + Ventes Validées/Annulées + Valeur stockée */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {/* KPIs : Finance Mensuelle + Ventes Validées/Annulées + Valeurs stockées */}
+      <div
+        className={`grid gap-4 sm:grid-cols-2 ${
+          isProductionMode ? "lg:grid-cols-4" : "lg:grid-cols-3"
+        }`}
+      >
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium text-muted-foreground">
@@ -318,16 +329,16 @@ export default async function CodDashboardPage() {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between pb-2">
                 <CardTitle className="text-xs font-medium text-muted-foreground">
-                  Valeur stock PF
+                  Valeur stock Achats
                 </CardTitle>
-                <Package className="h-4 w-4 text-primary" />
+                <Package className="h-4 w-4 text-blue-600" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold tabular-nums">
-                  {formatCurrency(pfStockValue, currency)}
+                <div className="text-2xl font-bold tabular-nums text-blue-700 dark:text-blue-400">
+                  {formatCurrency(achatStockValue, currency)}
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {pfStockUnits} unité(s) · {pfProductIds.size} produit(s) fini(s)
+                  {achatStockUnits} unité(s) · {achatProductIds.size} produit(s) acheté(s)
                 </p>
               </CardContent>
             </Card>
@@ -344,6 +355,22 @@ export default async function CodDashboardPage() {
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {rawMaterials.length} matière(s) première(s)
+                </p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Valeur stock PF
+                </CardTitle>
+                <Package className="h-4 w-4 text-primary" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold tabular-nums">
+                  {formatCurrency(pfStockValue, currency)}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {pfStockUnits} unité(s) · {pfProductIds.size} produit(s) fini(s)
                 </p>
               </CardContent>
             </Card>
