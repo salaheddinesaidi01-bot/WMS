@@ -121,13 +121,22 @@ export async function createCodOrder(
   const denied = checkRole(session, ["OWNER", "ADMIN", "CONFIRMATRICE", "PREPARATEUR"]);
   if (denied) return denied;
 
-  const customerName = input.customerName.trim();
-  const customerPhone = input.customerPhone.trim();
+  const rawCustomerName = input.customerName.trim();
+  const rawCustomerPhone = input.customerPhone.trim();
+  const isWalkInClient =
+    (!rawCustomerName && !rawCustomerPhone) ||
+    (rawCustomerName.toLowerCase() === "client divers" &&
+      (!rawCustomerPhone || rawCustomerPhone === "-"));
+  const customerName = isWalkInClient ? "Client divers" : rawCustomerName || "Client";
+  const customerPhone = isWalkInClient ? "-" : rawCustomerPhone || "-";
   const commune = input.commune.trim();
   const address = input.address.trim();
 
-  if (!customerName || !customerPhone) {
-    return { ok: false, error: "Le nom et le téléphone du client sont obligatoires." };
+  if (!isWalkInClient && (!rawCustomerName || !rawCustomerPhone)) {
+    return {
+      ok: false,
+      error: "Le nom et le téléphone du client sont obligatoires (ou choisissez « Client divers »).",
+    };
   }
   if (!input.items || input.items.length === 0) {
     return { ok: false, error: "Ajoutez au moins un produit à la commande." };
@@ -226,44 +235,48 @@ export async function createCodOrder(
       const orderNumber = await allocateOrderNumber(tx, session.workspaceId);
       const initialStatus: OrderStatus = input.confirmImmediately ? "CONFIRMED" : "NEW";
 
-      const customer = await tx.customer.upsert({
-        where: {
-          workspaceId_phone: {
-            workspaceId: session.workspaceId,
-            phone: customerPhone,
+      let customerId: string | null = null;
+      if (!isWalkInClient) {
+        const customer = await tx.customer.upsert({
+          where: {
+            workspaceId_phone: {
+              workspaceId: session.workspaceId,
+              phone: customerPhone,
+            },
           },
-        },
-        update: {
-          name: customerName,
-          wilayaCode: wilaya.code,
-          wilayaName: wilaya.name,
-          commune: commune || wilaya.name,
-          address: address || wilaya.name,
-          ...(input.customerRc !== undefined ? { rc: input.customerRc.trim() } : {}),
-          ...(input.customerNif !== undefined ? { nif: input.customerNif.trim() } : {}),
-          ...(input.customerNis !== undefined ? { nis: input.customerNis.trim() } : {}),
-          ...(input.customerAi !== undefined ? { ai: input.customerAi.trim() } : {}),
-        },
-        create: {
-          workspaceId: session.workspaceId,
-          name: customerName,
-          phone: customerPhone,
-          wilayaCode: wilaya.code,
-          wilayaName: wilaya.name,
-          commune: commune || wilaya.name,
-          address: address || wilaya.name,
-          rc: input.customerRc?.trim() ?? "",
-          nif: input.customerNif?.trim() ?? "",
-          nis: input.customerNis?.trim() ?? "",
-          ai: input.customerAi?.trim() ?? "",
-        },
-        select: { id: true },
-      });
+          update: {
+            name: customerName,
+            wilayaCode: wilaya.code,
+            wilayaName: wilaya.name,
+            commune: commune || wilaya.name,
+            address: address || wilaya.name,
+            ...(input.customerRc !== undefined ? { rc: input.customerRc.trim() } : {}),
+            ...(input.customerNif !== undefined ? { nif: input.customerNif.trim() } : {}),
+            ...(input.customerNis !== undefined ? { nis: input.customerNis.trim() } : {}),
+            ...(input.customerAi !== undefined ? { ai: input.customerAi.trim() } : {}),
+          },
+          create: {
+            workspaceId: session.workspaceId,
+            name: customerName,
+            phone: customerPhone,
+            wilayaCode: wilaya.code,
+            wilayaName: wilaya.name,
+            commune: commune || wilaya.name,
+            address: address || wilaya.name,
+            rc: input.customerRc?.trim() ?? "",
+            nif: input.customerNif?.trim() ?? "",
+            nis: input.customerNis?.trim() ?? "",
+            ai: input.customerAi?.trim() ?? "",
+          },
+          select: { id: true },
+        });
+        customerId = customer.id;
+      }
 
       const order = await tx.order.create({
         data: {
           workspaceId: session.workspaceId,
-          customerId: customer.id,
+          customerId,
           orderNumber,
           externalRef: input.externalRef?.trim() || null,
           source: input.source ?? "MANUAL",

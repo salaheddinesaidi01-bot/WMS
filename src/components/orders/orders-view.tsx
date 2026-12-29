@@ -177,7 +177,7 @@ export function OrdersView({
 
   // Create order form state
   const defaultWarehouseId = warehouses.find((w) => w.isDefault)?.id ?? warehouses[0]?.id ?? "";
-  const [clientMode, setClientMode] = useState<"NEW" | "EXISTING">("NEW");
+  const [clientMode, setClientMode] = useState<"NEW" | "EXISTING" | "DIVERS">("NEW");
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -411,12 +411,12 @@ export function OrdersView({
 
     startTransition(async () => {
       const res = await createCodOrder({
-        customerName,
-        customerPhone,
-        customerRc: includeClientFiscal ? customerRc : "",
-        customerNif: includeClientFiscal ? customerNif : "",
-        customerNis: includeClientFiscal ? customerNis : "",
-        customerAi: includeClientFiscal ? customerAi : "",
+        customerName: clientMode === "DIVERS" ? "Client divers" : customerName,
+        customerPhone: clientMode === "DIVERS" ? "-" : customerPhone,
+        customerRc: clientMode !== "DIVERS" && includeClientFiscal ? customerRc : "",
+        customerNif: clientMode !== "DIVERS" && includeClientFiscal ? customerNif : "",
+        customerNis: clientMode !== "DIVERS" && includeClientFiscal ? customerNis : "",
+        customerAi: clientMode !== "DIVERS" && includeClientFiscal ? customerAi : "",
         wilaya: wilayaCode,
         commune,
         address,
@@ -1042,7 +1042,7 @@ export function OrdersView({
             <form onSubmit={handleCreateSubmit} className="space-y-4">
               {/* Choix Nouveau client / Client existant */}
               <div className="space-y-2.5 rounded-lg border border-border bg-muted/20 p-3">
-                <div className="inline-flex gap-1 rounded-lg border border-border bg-card p-1 text-xs">
+                <div className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-card p-1 text-xs">
                   <button
                     type="button"
                     onClick={() => {
@@ -1080,7 +1080,34 @@ export function OrdersView({
                   >
                     Client existant ({customers.length})
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClientMode("DIVERS");
+                      setSelectedCustomerId("");
+                      setCustomerName("Client divers");
+                      setCustomerPhone("-");
+                      setCustomerRc("");
+                      setCustomerNif("");
+                      setCustomerNis("");
+                      setCustomerAi("");
+                      setIncludeClientFiscal(false);
+                    }}
+                    className={`rounded-md px-3 py-1.5 font-medium ${
+                      clientMode === "DIVERS"
+                        ? "bg-emerald-600 text-white"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Client divers
+                  </button>
                 </div>
+
+                {clientMode === "DIVERS" && (
+                  <p className="text-xs text-muted-foreground">
+                    Vente rapide au comptoir enregistrée sous <strong>Client divers</strong> (sans nom ni téléphone requis).
+                  </p>
+                )}
 
                 {clientMode === "EXISTING" && (
                   <div>
@@ -1106,45 +1133,47 @@ export function OrdersView({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                    Nom complet du client *
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="Ex: Yacine Brahimi"
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                    Téléphone *
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    value={customerPhone}
-                    onChange={(e) => setCustomerPhone(e.target.value)}
-                    placeholder="0550 12 34 56"
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
-                  />
-                </div>
-              </div>
+              {clientMode !== "DIVERS" && (
+                <>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                        Nom complet du client *
+                      </label>
+                      <input
+                        required
+                        type="text"
+                        value={customerName}
+                        onChange={(e) => setCustomerName(e.target.value)}
+                        placeholder="Ex: Yacine Brahimi"
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                        Téléphone *
+                      </label>
+                      <input
+                        required
+                        type="text"
+                        value={customerPhone}
+                        onChange={(e) => setCustomerPhone(e.target.value)}
+                        placeholder="0550 12 34 56"
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+                      />
+                    </div>
+                  </div>
 
-              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
-                <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeClientFiscal}
-                    onChange={(e) => setIncludeClientFiscal(e.target.checked)}
-                    className="rounded border-border"
-                  />
-                  <span>Ajouter les coordonnées fiscales du client (RC, NIF, NIS, AI) pour BL / Facture</span>
-                </label>
+                  <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
+                    <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeClientFiscal}
+                        onChange={(e) => setIncludeClientFiscal(e.target.checked)}
+                        className="rounded border-border"
+                      />
+                      <span>Ajouter les coordonnées fiscales du client (RC, NIF, NIS, AI) pour BL / Facture</span>
+                    </label>
 
                 {includeClientFiscal && (
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 pt-1">
@@ -1179,6 +1208,8 @@ export function OrdersView({
                   </div>
                 )}
               </div>
+                </>
+              )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
