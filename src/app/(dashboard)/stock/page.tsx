@@ -6,9 +6,7 @@ import {
   getStockMovements,
   getWarehouses,
 } from "@/lib/queries/stock";
-import { StockView } from "@/components/stock/stock-view";
-import { RawMaterialsPanel } from "@/components/production/raw-materials-panel";
-import { SuppliesPanel } from "@/components/stock/supplies-panel";
+import { StockPageTabs } from "@/components/stock/stock-page-tabs";
 
 export const metadata: Metadata = {
   title: "Gestion de stock",
@@ -47,61 +45,54 @@ export default async function StockPage() {
   const supplyMovements = allMpMovements.filter((mv) => mv.rawMaterial.category === "SUPPLY");
 
   return (
-    <>
-      <StockView
-        products={products}
-        warehouses={warehouses}
-        movements={movements}
-        currency={workspace?.currency ?? "DZD"}
-      />
-      <SuppliesPanel
-        supplies={supplies.map((m) => ({
-          id: m.id,
-          code: m.code,
-          name: m.name,
-          unit: m.unit,
-          stock: Number(m.stock),
-          costPrice: Number(m.costPrice),
-          alertLevel: Number(m.alertLevel),
-        }))}
-        movements={supplyMovements.map((mv) => ({
-          id: mv.id,
-          code: mv.rawMaterial.code,
-          name: mv.rawMaterial.name,
-          unit: mv.rawMaterial.unit,
-          type: mv.type,
-          quantity: Number(mv.quantity),
-          unitCost: Number(mv.unitCost),
-          reason: mv.reason,
-          note: mv.note ?? "",
-          createdAt: mv.createdAt.toISOString(),
-        }))}
-      />
-      {workspace?.enableProductionModule && (
-        <RawMaterialsPanel
-          rawMaterials={rawMaterials.map((m) => ({
-            id: m.id,
-            code: m.code,
-            name: m.name,
-            unit: m.unit,
-            stock: Number(m.stock),
-            costPrice: Number(m.costPrice),
-            alertLevel: Number(m.alertLevel),
-          }))}
-          movements={mpMovements.map((mv) => ({
-            id: mv.id,
-            code: mv.rawMaterial.code,
-            name: mv.rawMaterial.name,
-            unit: mv.rawMaterial.unit,
-            type: mv.type,
-            quantity: Number(mv.quantity),
-            unitCost: Number(mv.unitCost),
-            reason: mv.reason,
-            note: mv.note ?? "",
-            createdAt: mv.createdAt.toISOString(),
-          }))}
-        />
-      )}
-    </>
+    <StockPageTabs
+      products={products}
+      warehouses={warehouses}
+      movements={movements}
+      currency={workspace?.currency ?? "DZD"}
+      enableProductionModule={Boolean(workspace?.enableProductionModule)}
+      supplies={supplies.map((m) => ({
+        id: m.id,
+        code: m.code,
+        name: m.name,
+        unit: m.unit,
+        stock: Number(m.stock),
+        costPrice: Number(m.costPrice),
+        alertLevel: Number(m.alertLevel),
+      }))}
+      supplyMovements={supplyMovements.map((mv) => ({
+        id: mv.id,
+        code: mv.rawMaterial.code,
+        name: mv.rawMaterial.name,
+        unit: mv.rawMaterial.unit,
+        type: mv.type,
+        quantity: Number(mv.quantity),
+        unitCost: Number(mv.unitCost),
+        reason: mv.reason,
+        note: mv.note ?? "",
+        createdAt: mv.createdAt.toISOString(),
+      }))}
+      rawMaterials={rawMaterials.map((m) => ({
+        id: m.id,
+        code: m.code,
+        name: m.name,
+        unit: m.unit,
+        stock: Number(m.stock),
+        costPrice: Number(m.costPrice),
+        alertLevel: Number(m.alertLevel),
+      }))}
+      mpMovements={mpMovements.map((mv) => ({
+        id: mv.id,
+        code: mv.rawMaterial.code,
+        name: mv.rawMaterial.name,
+        unit: mv.rawMaterial.unit,
+        type: mv.type,
+        quantity: Number(mv.quantity),
+        unitCost: Number(mv.unitCost),
+        reason: mv.reason,
+        note: mv.note ?? "",
+        createdAt: mv.createdAt.toISOString(),
+      }))}
+    />
   );
 }
