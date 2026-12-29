@@ -62,7 +62,8 @@ export function FinanceView({
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
-  const [subTab, setSubTab] = useState<"journal" | "mensuel" | "creances" | "dettes">("journal");
+  const [subTab, setSubTab] = useState<"journal" | "depenses" | "mensuel" | "creances" | "dettes">("journal");
+  const [expenseFilter, setExpenseFilter] = useState<"ALL" | "OPEX" | "CHARGE" | "STOCK_MP">("ALL");
   const [modalOpen, setModalOpen] = useState(false);
 
   function handleSettleReceivable(orderId: string, amountDue: number, name: string) {
@@ -114,6 +115,27 @@ export function FinanceView({
     return entries.filter((e) => e.monthKey === selectedMonth);
   }, [entries, selectedMonth]);
 
+  const isStockOrMpPurchase = (cat: string) =>
+    cat === "Achat marchandise" || cat === "Achat Matière Première";
+
+  const allExpenseEntries = useMemo(
+    () =>
+      filteredEntries.filter(
+        (e) => e.direction === "DEBIT" && e.category !== "Avoirs & Retours clients"
+      ),
+    [filteredEntries]
+  );
+
+  const displayedExpenseEntries = useMemo(() => {
+    if (expenseFilter === "ALL") return allExpenseEntries;
+    if (expenseFilter === "CHARGE") return allExpenseEntries.filter((e) => e.type === "CHARGE");
+    if (expenseFilter === "STOCK_MP")
+      return allExpenseEntries.filter((e) => isStockOrMpPurchase(e.category));
+    return allExpenseEntries.filter(
+      (e) => e.type !== "CHARGE" && !isStockOrMpPurchase(e.category)
+    );
+  }, [allExpenseEntries, expenseFilter]);
+
   const kpis = useMemo(() => {
     const ventesBrutes = filteredEntries
       .filter((e) => e.direction === "CREDIT" && e.category !== "Avoirs & Retours fournisseurs")
@@ -131,16 +153,17 @@ export function FinanceView({
       .filter((e) => e.category === "Avoirs & Retours fournisseurs")
       .reduce((s, e) => s + e.amount, 0);
     const achatsStockBrut = filteredEntries
-      .filter((e) => e.direction === "DEBIT" && e.category === "Achat marchandise")
+      .filter((e) => e.direction === "DEBIT" && isStockOrMpPurchase(e.category))
       .reduce((s, e) => s + e.amount, 0);
-    // Option A : les achats de stock restent visibles dans le journal mais ne sont PAS déduits une 2e fois du bénéfice réel
+    // Option A : les achats de stock et de matières premières restent visibles dans Dépenses/Journal
+    // mais ne sont PAS déduits une 2e fois du bénéfice réel (déjà déduits via COGS à la vente)
     const depenses = filteredEntries
       .filter(
         (e) =>
           e.direction === "DEBIT" &&
           e.type !== "CHARGE" &&
           e.category !== "Avoirs & Retours clients" &&
-          e.category !== "Achat marchandise"
+          !isStockOrMpPurchase(e.category)
       )
       .reduce((s, e) => s + e.amount, 0);
     const charges = filteredEntries
@@ -283,18 +306,41 @@ export function FinanceView({
             {formatCurrency(kpis.ventes, currency)}
           </p>
         </div>
-        <div className="rounded-xl border border-border bg-card p-4">
-          <p className="text-xs font-medium text-muted-foreground">Dépenses</p>
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab("depenses");
+            setExpenseFilter("ALL");
+          }}
+          className="cursor-pointer rounded-xl border border-border bg-card p-4 text-left transition hover:border-rose-300 hover:bg-rose-50/30"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-muted-foreground">Dépenses</p>
+            <span className="text-[11px] font-medium text-rose-600">Voir tout →</span>
+          </div>
           <p className="mt-1.5 text-2xl font-bold tabular-nums text-rose-600">
             {formatCurrency(kpis.depenses, currency)}
           </p>
-        </div>
-        <div className="rounded-xl border border-border bg-card p-4">
-          <p className="text-xs font-medium text-muted-foreground">Charges</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Hors achats stock/MP ({formatCurrency(kpis.achatsStock, currency)})
+          </p>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab("depenses");
+            setExpenseFilter("CHARGE");
+          }}
+          className="cursor-pointer rounded-xl border border-border bg-card p-4 text-left transition hover:border-amber-300 hover:bg-amber-50/30"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-muted-foreground">Charges</p>
+            <span className="text-[11px] font-medium text-amber-600">Voir →</span>
+          </div>
           <p className="mt-1.5 text-2xl font-bold tabular-nums text-amber-600">
             {formatCurrency(kpis.charges, currency)}
           </p>
-        </div>
+        </button>
         <div className="rounded-xl border border-border bg-card p-4">
           <p className="text-xs font-medium text-muted-foreground">
             Bénéfice Réel Mensuel
@@ -359,6 +405,20 @@ export function FinanceView({
         </button>
         <button
           type="button"
+          onClick={() => {
+            setSubTab("depenses");
+            setExpenseFilter("ALL");
+          }}
+          className={`rounded-md px-3 py-1.5 font-medium ${
+            subTab === "depenses"
+              ? "bg-rose-600 text-white"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Dépenses ({allExpenseEntries.length})
+        </button>
+        <button
+          type="button"
           onClick={() => setSubTab("mensuel")}
           className={`rounded-md px-3 py-1.5 font-medium ${
             subTab === "mensuel"
@@ -392,7 +452,144 @@ export function FinanceView({
         </button>
       </div>
 
-      {subTab === "journal" ? (
+      {subTab === "depenses" ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-muted/40 p-1 text-xs">
+              {[
+                { key: "ALL", label: `Toutes (${allExpenseEntries.length})` },
+                {
+                  key: "OPEX",
+                  label: `Dépenses bénéfice (${allExpenseEntries.filter((e) => e.type !== "CHARGE" && !isStockOrMpPurchase(e.category)).length})`,
+                },
+                {
+                  key: "CHARGE",
+                  label: `Charges & Salaires (${allExpenseEntries.filter((e) => e.type === "CHARGE").length})`,
+                },
+                {
+                  key: "STOCK_MP",
+                  label: `Achats stock / MP (${allExpenseEntries.filter((e) => isStockOrMpPurchase(e.category)).length})`,
+                },
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setExpenseFilter(f.key as "ALL" | "OPEX" | "CHARGE" | "STOCK_MP")}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    expenseFilter === f.key
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <div className="text-xs font-semibold text-muted-foreground">
+              Total affiché :{" "}
+              <span className="font-mono text-rose-600">
+                {formatCurrency(
+                  displayedExpenseEntries.reduce((s, e) => s + e.amount, 0),
+                  currency
+                )}
+              </span>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-border bg-card">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-border bg-muted/50 text-xs uppercase text-muted-foreground">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold">Date</th>
+                    <th className="px-4 py-3 font-semibold">Type</th>
+                    <th className="px-4 py-3 font-semibold">Catégorie</th>
+                    <th className="px-4 py-3 font-semibold">Compte</th>
+                    <th className="px-4 py-3 font-semibold">Référence</th>
+                    <th className="px-4 py-3 text-right font-semibold">Montant</th>
+                    <th className="px-4 py-3 font-semibold">Impact bénéfice</th>
+                    <th className="px-4 py-3 font-semibold">Détail</th>
+                    <th className="px-4 py-3 text-right font-semibold">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {displayedExpenseEntries.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">
+                        Aucune dépense enregistrée pour cette période.
+                      </td>
+                    </tr>
+                  ) : (
+                    displayedExpenseEntries.map((entry) => {
+                      const isStock = isStockOrMpPurchase(entry.category);
+                      const isCharge = entry.type === "CHARGE";
+                      return (
+                        <tr key={entry.id} className="hover:bg-muted/30">
+                          <td className="px-4 py-3 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                            {formatDateTime(entry.entryDate)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-medium ${
+                                isCharge
+                                  ? "border-amber-200 bg-amber-50 text-amber-700"
+                                  : isStock
+                                    ? "border-sky-200 bg-sky-50 text-sky-700"
+                                    : "border-rose-200 bg-rose-50 text-rose-700"
+                              }`}
+                            >
+                              {isCharge
+                                ? "Charge"
+                                : entry.category === "Achat Matière Première"
+                                  ? "Achat MP"
+                                  : entry.category === "Achat marchandise"
+                                    ? "Achat stock"
+                                    : "Dépense"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-medium text-foreground">
+                            {entry.category}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-muted-foreground">
+                            {entry.account}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-foreground">
+                            {entry.reference || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-right font-bold tabular-nums text-rose-600">
+                            -{formatCurrency(entry.amount, currency)}
+                          </td>
+                          <td className="px-4 py-3 text-xs">
+                            {isStock ? (
+                              <span className="text-muted-foreground">Via COGS à la vente</span>
+                            ) : (
+                              <span className="font-medium text-rose-600">Déduit ce mois</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 max-w-xs truncate text-xs text-muted-foreground">
+                            {entry.note ?? "—"}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => handleDelete(entry)}
+                              className="rounded-md p-1.5 text-muted-foreground hover:text-rose-600"
+                              title="Supprimer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : subTab === "journal" ? (
         <div className="overflow-hidden rounded-xl border border-border bg-card">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -427,7 +624,10 @@ export function FinanceView({
                           let cls = "border-rose-200 bg-rose-50 text-rose-700";
                           if (entry.category === "Achat marchandise") {
                             label = "Dépense (Achat stock)";
-                            cls = "border-rose-200 bg-rose-50 text-rose-700";
+                            cls = "border-sky-200 bg-sky-50 text-sky-700";
+                          } else if (entry.category === "Achat Matière Première") {
+                            label = "Dépense (Achat MP)";
+                            cls = "border-sky-200 bg-sky-50 text-sky-700";
                           } else if (entry.category === "Avoirs & Retours clients") {
                             label = "Dépense (Retour client)";
                             cls = "border-amber-200 bg-amber-50 text-amber-700";

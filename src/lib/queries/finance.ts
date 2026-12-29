@@ -152,8 +152,12 @@ export async function getFinanceData(workspaceId: string): Promise<{
       bucket.avoirsClientsCogs += e.cogs;
     } else if (e.category === "Avoirs & Retours fournisseurs") {
       bucket.avoirsFournisseurs += e.amount;
-    } else if (e.category === "Achat marchandise") {
-      // Option A : les achats de stock restent visibles dans le journal mais ne sont PAS déduits une 2e fois du bénéfice réel
+    } else if (
+      e.category === "Achat marchandise" ||
+      e.category === "Achat Matière Première"
+    ) {
+      // Option A : les achats de stock et de matières premières restent visibles dans le journal/dépenses
+      // mais ne sont PAS déduits une 2e fois du bénéfice réel (déjà intégrés dans le COGS à la vente)
       bucket.achatsStockBrut += e.amount;
     } else if (e.direction === "CREDIT") {
       bucket.ventesBrutes += e.amount;
