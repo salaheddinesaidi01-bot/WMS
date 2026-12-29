@@ -38,6 +38,7 @@ const signupSchema = z.object({
   enableClientsModule: z.boolean().optional(),
   enableSuppliersModule: z.boolean().optional(),
   enablePersonnelModule: z.boolean().optional(),
+  enableProductionModule: z.boolean().optional(),
 });
 
 function slugify(value: string): string {
@@ -102,6 +103,7 @@ export async function POST(request: Request) {
           enableClientsModule: data.enableClientsModule ?? true,
           enableSuppliersModule: data.enableSuppliersModule ?? true,
           enablePersonnelModule: data.enablePersonnelModule ?? true,
+          enableProductionModule: data.enableProductionModule ?? false,
         },
       });
 

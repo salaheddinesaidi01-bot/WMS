@@ -429,21 +429,28 @@ export function SettingsView({
                 onClick={() => applyProfile("SOLO")}
                 className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
               >
-                Profil Micro-boutique / Solo
+                Boutique / Détail
+              </button>
+              <button
+                type="button"
+                onClick={() => applyProfile("RESELLER")}
+                className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
+              >
+                Revendeur (Achat-Revente)
               </button>
               <button
                 type="button"
                 onClick={() => applyProfile("PME")}
                 className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
               >
-                Profil Grossiste / Vente (PME)
+                Grossiste / Demi-gros (PME)
               </button>
               <button
                 type="button"
                 onClick={() => applyProfile("PRODUCTION")}
                 className="rounded-lg border border-teal-300 bg-teal-50/50 px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-100/70 dark:border-teal-800 dark:bg-teal-950/30 dark:text-teal-300"
               >
-                Profil Production (MP)
+                Production (MP)
               </button>
             </div>
           </div>

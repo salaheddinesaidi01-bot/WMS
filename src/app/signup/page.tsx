@@ -16,7 +16,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ThemeSwitcher } from "@/components/layout/theme-switcher";
-import { ERP_PROFILES, type ErpModesConfig, type ErpProfileKey } from "@/lib/erp-config";
+import {
+  ERP_PROFILE_ORDER,
+  ERP_PROFILES,
+  type ErpModesConfig,
+  type ErpProfileKey,
+} from "@/lib/erp-config";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -79,7 +84,7 @@ export default function SignupPage() {
         <ThemeSwitcher />
       </div>
 
-      <div className="w-full max-w-lg space-y-6">
+      <div className="w-full max-w-2xl space-y-6">
         <div className="flex flex-col items-center text-center">
           <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-lg shadow-primary/25">
             <Box className="h-6 w-6" />
@@ -189,12 +194,12 @@ export default function SignupPage() {
                 />
               </div>
 
-              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+              <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
                 <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Profil de démarrage (modifiable plus tard dans Paramètres)
+                  Choisissez votre mode d&apos;activité (modifiable plus tard dans Paramètres)
                 </Label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {(["SOLO", "PME"] as ErpProfileKey[]).map((key) => {
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {ERP_PROFILE_ORDER.map((key) => {
                     const p = ERP_PROFILES[key];
                     const active = profile === key;
                     return (
@@ -202,21 +207,42 @@ export default function SignupPage() {
                         key={key}
                         type="button"
                         onClick={() => chooseProfile(key)}
-                        className={`rounded-lg border p-2.5 text-left transition ${
+                        className={`flex flex-col justify-between rounded-xl border p-3 text-left transition ${
                           active
-                            ? "border-primary bg-primary/10 ring-1 ring-primary"
+                            ? key === "PRODUCTION"
+                              ? "border-teal-600 bg-teal-50/70 ring-1 ring-teal-600 dark:bg-teal-950/30"
+                              : "border-primary bg-primary/10 ring-1 ring-primary"
                             : "border-border bg-card hover:bg-muted/40"
                         }`}
                       >
-                        <div className="text-xs font-bold text-foreground">{p.label}</div>
-                        <div className="mt-0.5 text-[11px] text-muted-foreground">
-                          {p.description}
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-foreground">
+                              {p.label}
+                            </span>
+                            <span className="shrink-0 rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              {p.badge}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
+                            {p.description}
+                          </p>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {p.includes.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground/80"
+                            >
+                              {tag}
+                            </span>
+                          ))}
                         </div>
                       </button>
                     );
                   })}
                 </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 text-[11px]">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border/60 pt-2.5 text-[11px] sm:grid-cols-3">
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input
                       type="checkbox"
@@ -256,6 +282,16 @@ export default function SignupPage() {
                       }
                     />
                     <span>Champs fiscaux</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-teal-700 dark:text-teal-400">
+                    <input
+                      type="checkbox"
+                      checked={erpModes.enableProductionModule}
+                      onChange={(e) =>
+                        setErpModes((m) => ({ ...m, enableProductionModule: e.target.checked }))
+                      }
+                    />
+                    <span>Mode Production (MP)</span>
                   </label>
                 </div>
               </div>
