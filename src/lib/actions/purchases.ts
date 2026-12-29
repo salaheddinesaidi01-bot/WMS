@@ -5,6 +5,7 @@ import { Prisma, PurchasePaymentStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { checkRole, requireSession } from "@/lib/auth";
 import { applyWarehouseStockMovement, CodStockError } from "@/lib/cod-stock";
+import { computeWeightedAverageCost } from "@/lib/production-units";
 import type { ActionResult } from "@/lib/types/cod";
 
 export interface CreatePurchaseItemInput {
@@ -27,6 +28,8 @@ export interface CreatePurchaseInput {
   expenseLabel?: string;
   expenseCategory?: string;
   expenseAmount?: number;
+  expenseQuantity?: number;
+  expenseUnit?: string;
   supplierName?: string;
   supplierPhone?: string;
   supplierAddress?: string;
@@ -130,6 +133,10 @@ export async function createPurchase(
     const label = (input.expenseLabel ?? "").trim();
     const category = (input.expenseCategory ?? "").trim() || "Achat non vendu";
     const totalAmount = Number(input.expenseAmount ?? 0);
+    const rawQty = Number(input.expenseQuantity ?? 1);
+    const qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1;
+    const unit = (input.expenseUnit ?? "").trim() || "pièce";
+    const unitCost = Math.round((totalAmount / qty) * 100) / 100;
     if (!label) {
       return { ok: false, error: "Indiquez la désignation de l'achat non vendu." };
     }
@@ -159,7 +166,7 @@ export async function createPurchase(
         }
 
         const purchaseNumber = await allocatePurchaseNumber(tx, session.workspaceId);
-        const noteText = `${category} — ${label}${input.notes?.trim() ? ` · ${input.notes.trim()}` : ""}`;
+        const noteText = `${category} — ${label} (${qty} ${unit})${input.notes?.trim() ? ` · ${input.notes.trim()}` : ""}`;
 
         const purchase = await tx.purchase.create({
           data: {
@@ -173,11 +180,75 @@ export async function createPurchase(
             paymentStatus,
             totalAmount,
             amountPaid: paid,
-            stockAdded: false,
+            stockAdded: true,
             notes: noteText,
             receivedAt: new Date(),
           },
           select: { id: true, purchaseNumber: true },
+        });
+
+        // Synchroniser automatiquement avec Stock Achats / Consommables (category = "SUPPLY")
+        const existingSupply = await tx.rawMaterial.findFirst({
+          where: {
+            workspaceId: session.workspaceId,
+            category: "SUPPLY",
+            name: { equals: label, mode: "insensitive" },
+          },
+        });
+
+        let supplyId: string;
+        if (existingSupply) {
+          const oldStock = Number(existingSupply.stock);
+          const oldCost = Number(existingSupply.costPrice);
+          const nextCost = computeWeightedAverageCost(oldStock, oldCost, qty, unitCost);
+          await tx.rawMaterial.update({
+            where: { id: existingSupply.id },
+            data: {
+              stock: { increment: qty },
+              costPrice: nextCost,
+            },
+          });
+          supplyId = existingSupply.id;
+        } else {
+          const embRows = await tx.rawMaterial.findMany({
+            where: { workspaceId: session.workspaceId, code: { startsWith: "EMB" } },
+            select: { code: true },
+          });
+          let maxN = 0;
+          const re = /^EMB(\d+)$/i;
+          for (const r of embRows) {
+            const m = re.exec(r.code);
+            if (m?.[1]) maxN = Math.max(maxN, Number(m[1]));
+          }
+          const code = `EMB${String(maxN + 1).padStart(2, "0")}`;
+          const createdSupply = await tx.rawMaterial.create({
+            data: {
+              workspaceId: session.workspaceId,
+              code,
+              name: label,
+              category: "SUPPLY",
+              unit,
+              stock: qty,
+              costPrice: unitCost,
+              alertLevel: 5,
+            },
+            select: { id: true },
+          });
+          supplyId = createdSupply.id;
+        }
+
+        await tx.rawMaterialMovement.create({
+          data: {
+            workspaceId: session.workspaceId,
+            rawMaterialId: supplyId,
+            purchaseId: purchase.id,
+            userId: session.sub,
+            type: "IN",
+            quantity: qty,
+            unitCost,
+            reason: "Achat non vendu",
+            note: `${purchase.purchaseNumber} — ${category}${hasSupplier ? ` (${supplierName})` : ""}`,
+          },
         });
 
         if (paid > 0) {
@@ -209,6 +280,8 @@ export async function createPurchase(
               purchaseNumber: purchase.purchaseNumber,
               category,
               label,
+              quantity: qty,
+              unit,
               totalAmount,
               amountPaid: paid,
             },

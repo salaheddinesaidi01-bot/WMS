@@ -99,6 +99,8 @@ export function PurchasesView({
   const [expenseLabel, setExpenseLabel] = useState("");
   const [expenseCategory, setExpenseCategory] = useState("Emballages & Fournitures");
   const [expenseAmount, setExpenseAmount] = useState("");
+  const [expenseQty, setExpenseQty] = useState("1");
+  const [expenseUnit, setExpenseUnit] = useState("pièce");
   const [notes, setNotes] = useState("");
   type PurchaseLineForm = {
     mode: "EXISTING" | "NEW";
@@ -414,6 +416,8 @@ export function PurchasesView({
         expenseLabel: purchaseType === "EXPENSE" ? expenseLabel.trim() : undefined,
         expenseCategory: purchaseType === "EXPENSE" ? expenseCategory : undefined,
         expenseAmount: purchaseType === "EXPENSE" ? Number(expenseAmount) || 0 : undefined,
+        expenseQuantity: purchaseType === "EXPENSE" ? Math.max(0.001, Number(expenseQty) || 1) : undefined,
+        expenseUnit: purchaseType === "EXPENSE" ? expenseUnit : undefined,
         supplierName: effName,
         supplierPhone: effPhone,
         supplierAddress: effAddr,
@@ -1099,7 +1103,7 @@ export function PurchasesView({
               {purchaseType === "EXPENSE" ? (
                 <div className="space-y-3 rounded-xl border border-purple-200 bg-purple-50/40 p-4">
                   <span className="block text-xs font-semibold uppercase tracking-wide text-purple-800">
-                    2. Achat non vendu (comptabilisé en Dépense)
+                    2. Achat non vendu (Dépense + Stock Achats / Consommables)
                   </span>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div className="sm:col-span-2">
@@ -1111,13 +1115,13 @@ export function PurchasesView({
                         required
                         value={expenseLabel}
                         onChange={(e) => setExpenseLabel(e.target.value)}
-                        placeholder="Ex: Cartons d'emballage, papier thermique, matériel bureau..."
+                        placeholder="Ex: Cartons d'emballage, papier thermique, produit nettoyage..."
                         className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                       />
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                        Montant ({currency}) *
+                        Montant total ({currency}) *
                       </label>
                       <input
                         type="number"
@@ -1130,7 +1134,39 @@ export function PurchasesView({
                         className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono font-bold text-foreground"
                       />
                     </div>
-                    <div className="sm:col-span-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                        Quantité
+                      </label>
+                      <input
+                        type="number"
+                        min="0.001"
+                        step="0.001"
+                        value={expenseQty}
+                        onChange={(e) => setExpenseQty(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-foreground"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                        Unité
+                      </label>
+                      <select
+                        value={expenseUnit}
+                        onChange={(e) => setExpenseUnit(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                      >
+                        <option value="pièce">pièce</option>
+                        <option value="kg">kg</option>
+                        <option value="g">g</option>
+                        <option value="L">L</option>
+                        <option value="mL">mL</option>
+                        <option value="m">m</option>
+                        <option value="cm">cm</option>
+                        <option value="mm">mm</option>
+                      </select>
+                    </div>
+                    <div>
                       <label className="mb-1 block text-xs font-medium text-muted-foreground">
                         Catégorie de dépense
                       </label>
@@ -1148,6 +1184,10 @@ export function PurchasesView({
                       </select>
                     </div>
                   </div>
+                  <p className="text-[11px] text-purple-800/90">
+                    Cet article sera automatiquement ajouté / mis à jour dans{" "}
+                    <strong>Gestion de stock → Stock Achats / Consommables</strong> (avec calcul du coût unitaire moyen).
+                  </p>
                 </div>
               ) : (
               <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
