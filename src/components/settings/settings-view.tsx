@@ -436,7 +436,14 @@ export function SettingsView({
                 onClick={() => applyProfile("PME")}
                 className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
               >
-                Profil PME complète
+                Profil Grossiste / Vente (PME)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyProfile("PRODUCTION")}
+                className="rounded-lg border border-teal-300 bg-teal-50/50 px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-100/70 dark:border-teal-800 dark:bg-teal-950/30 dark:text-teal-300"
+              >
+                Profil Production (MP)
               </button>
             </div>
           </div>

@@ -72,11 +72,16 @@ export default async function CodDashboardPage() {
   const session = await requireSession();
   const wsId = session.workspaceId;
 
-  const [workspace, orders, warehouseStocks, finance, auditLogs, personnel] =
+  const [workspace, orders, warehouseStocks, finance, auditLogs, personnel, rawMaterials] =
     await Promise.all([
       prisma.workspace.findUnique({
         where: { id: wsId },
-        select: { name: true, storeName: true, currency: true },
+        select: {
+          name: true,
+          storeName: true,
+          currency: true,
+          enableProductionModule: true,
+        },
       }),
       prisma.order.findMany({
         where: { workspaceId: wsId },
@@ -97,6 +102,7 @@ export default async function CodDashboardPage() {
               name: true,
               alertLevel: true,
               costPrice: true,
+              isFinishedProduct: true,
             },
           },
         },
@@ -109,8 +115,16 @@ export default async function CodDashboardPage() {
         include: { user: { select: { name: true } } },
       }),
       getPersonnelData(wsId),
+      prisma.rawMaterial.findMany({
+        where: { workspaceId: wsId },
+        select: { id: true, stock: true, costPrice: true },
+      }),
     ]);
 
+  const isProductionMode = Boolean(workspace?.enableProductionModule);
+  const mpStockValue = isProductionMode
+    ? rawMaterials.reduce((s, m) => s + Number(m.stock) * Number(m.costPrice), 0)
+    : 0;
   const currency = workspace?.currency ?? "DZD";
   const now = new Date();
   const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -145,12 +159,20 @@ export default async function CodDashboardPage() {
 
   let totalStockValue = 0;
   let totalStockUnits = 0;
+  let pfStockValue = 0;
+  let pfStockUnits = 0;
+  const pfProductIds = new Set<string>();
   for (const ws of warehouseStocks) {
     const avail = Math.max(0, ws.quantityAvailable);
-    const units = ws.quantityAvailable + ws.quantityReserved;
+    const units = Math.max(0, ws.quantityAvailable + ws.quantityReserved);
     const val = units * Number(ws.product.costPrice);
     totalStockValue += val;
     totalStockUnits += units;
+    if (ws.product.isFinishedProduct) {
+      pfStockValue += val;
+      pfStockUnits += units;
+      pfProductIds.add(ws.product.id);
+    }
     const prev = stockByProduct.get(ws.product.id);
     if (prev) {
       prev.available += avail;
@@ -291,22 +313,59 @@ export default async function CodDashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">
-              Valeur stockée
-            </CardTitle>
-            <Package className="h-4 w-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">
-              {formatCurrency(totalStockValue, currency)}
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {totalStockUnits} unité(s) en stock · {stockByProduct.size} produit(s)
-            </p>
-          </CardContent>
-        </Card>
+        {isProductionMode ? (
+          <>
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Valeur stock PF
+                </CardTitle>
+                <Package className="h-4 w-4 text-primary" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold tabular-nums">
+                  {formatCurrency(pfStockValue, currency)}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {pfStockUnits} unité(s) · {pfProductIds.size} produit(s) fini(s)
+                </p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Valeur stock MP
+                </CardTitle>
+                <Package className="h-4 w-4 text-teal-600" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold tabular-nums text-teal-700 dark:text-teal-400">
+                  {formatCurrency(mpStockValue, currency)}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {rawMaterials.length} matière(s) première(s)
+                </p>
+              </CardContent>
+            </Card>
+          </>
+        ) : (
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-medium text-muted-foreground">
+                Valeur stockée
+              </CardTitle>
+              <Package className="h-4 w-4 text-primary" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold tabular-nums">
+                {formatCurrency(totalStockValue, currency)}
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {totalStockUnits} unité(s) en stock · {stockByProduct.size} produit(s)
+              </p>
+            </CardContent>
+          </Card>
+        )}
       </div>
 
       {/* Ventes en attente de confirmation */}

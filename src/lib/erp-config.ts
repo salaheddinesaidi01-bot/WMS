@@ -31,8 +31,8 @@ export const ERP_PROFILES: Record<
     },
   },
   PME: {
-    label: "PME complète",
-    description: "Tous les modules actifs : Clients, Fournisseurs, Personnel, Dettes, Avoirs & Fiscal.",
+    label: "PME complète (Grossiste / Vente)",
+    description: "Destiné aux grossistes et négoce (achat-revente) : Clients, Fournisseurs, Personnel, Dettes, Avoirs, BL/Factures & Fiscal.",
     config: {
       requireSupplierOnPurchase: false,
       requireClientOnSale: false,
