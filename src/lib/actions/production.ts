@@ -24,6 +24,7 @@ function revalidateProductionViews() {
 
 const buyMpSchema = z.object({
   rawMaterialId: z.string().default("NEW"),
+  category: z.enum(["MP", "SUPPLY"]).optional().default("MP"),
   name: z.string().trim().max(150).optional().default(""),
   unit: z.string().trim().min(1).max(20).optional().default("pièce"),
   alertLevel: z.coerce.number().min(0).optional().default(10),
@@ -46,6 +47,7 @@ export async function buyRawMaterial(input: unknown): Promise<ActionResult<{ id:
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Données invalides." };
   }
   const d = parsed.data;
+  const isSupply = d.category === "SUPPLY";
   const unitCost =
     d.priceMode === "GLOBAL"
       ? Math.round((d.price / d.quantity) * 100) / 100
@@ -65,23 +67,30 @@ export async function buyRawMaterial(input: unknown): Promise<ActionResult<{ id:
       let mp;
       if (d.rawMaterialId === "NEW") {
         if (!d.name) {
-          throw new Error("Le nom de la matière première est obligatoire.");
+          throw new Error(
+            isSupply
+              ? "Le nom de l'emballage / fourniture est obligatoire."
+              : "Le nom de la matière première est obligatoire."
+          );
         }
+        const prefix = isSupply ? "EMB" : "MP";
         const existing = await tx.rawMaterial.findMany({
-          where: { workspaceId: session.workspaceId, code: { startsWith: "MP" } },
+          where: { workspaceId: session.workspaceId, code: { startsWith: prefix } },
           select: { code: true },
         });
         let maxN = 0;
+        const re = new RegExp(`^${prefix}(\\d+)$`, "i");
         for (const r of existing) {
-          const m = /^MP(\d+)$/i.exec(r.code);
+          const m = re.exec(r.code);
           if (m?.[1]) maxN = Math.max(maxN, Number(m[1]));
         }
-        const code = `MP${String(maxN + 1).padStart(2, "0")}`;
+        const code = `${prefix}${String(maxN + 1).padStart(2, "0")}`;
         mp = await tx.rawMaterial.create({
           data: {
             workspaceId: session.workspaceId,
             code,
             name: d.name,
+            category: d.category,
             unit: d.unit,
             stock: d.quantity,
             costPrice: unitCost,
@@ -313,6 +322,7 @@ const finishedProductSchema = z.object({
   semiWholesalePrice: z.coerce.number().min(0).optional().default(0),
   wholesalePrice: z.coerce.number().min(0).optional().default(0),
   alertLevel: z.coerce.number().int().min(0).optional().default(5),
+  initialStock: z.coerce.number().int().min(0).optional().default(0),
   laborCost: z.coerce.number().min(0).optional().default(0),
   energyCost: z.coerce.number().min(0).optional().default(0),
   otherCost: z.coerce.number().min(0).optional().default(0),
@@ -399,20 +409,19 @@ export async function saveFinishedProduct(
         return updated;
       }
 
-      const prefix = d.isCustomProduct ? "PS" : "PF";
       const existingSkus = await tx.product.findMany({
-        where: { workspaceId: session.workspaceId, sku: { startsWith: prefix } },
+        where: { workspaceId: session.workspaceId, sku: { startsWith: "PR" } },
         select: { sku: true },
       });
       let maxN = 0;
-      const re = new RegExp(`^${prefix}(\\d+)$`, "i");
+      const re = /^PR(\d+)$/i;
       for (const s of existingSkus) {
         const m = re.exec(s.sku);
         if (m?.[1]) maxN = Math.max(maxN, Number(m[1]));
       }
-      const sku = `${prefix}${String(maxN + 1).padStart(2, "0")}`;
+      const sku = `PR${String(maxN + 1).padStart(2, "0")}`;
 
-      return tx.product.create({
+      const created = await tx.product.create({
         data: {
           workspaceId: session.workspaceId,
           sku,
@@ -439,6 +448,28 @@ export async function saveFinishedProduct(
           },
         },
       });
+
+      if (d.initialStock > 0) {
+        const wh = await tx.warehouse.findFirst({
+          where: { workspaceId: session.workspaceId },
+          orderBy: { isDefault: "desc" },
+          select: { id: true },
+        });
+        if (wh) {
+          await applyWarehouseStockMovement(tx, {
+            workspaceId: session.workspaceId,
+            warehouseId: wh.id,
+            productId: created.id,
+            type: "IN",
+            quantity: d.initialStock,
+            userId: session.sub,
+            reason: "Stock initial produit fini",
+            note: `Création ${created.sku} (+${d.initialStock} ${created.unit})`,
+          });
+        }
+      }
+
+      return created;
     });
 
     revalidateProductionViews();

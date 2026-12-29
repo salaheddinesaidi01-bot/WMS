@@ -28,7 +28,7 @@ export default async function ProduitsFinisPage() {
       orderBy: { createdAt: "desc" },
     }),
     prisma.rawMaterial.findMany({
-      where: { workspaceId: session.workspaceId },
+      where: { workspaceId: session.workspaceId, category: "MP" },
       orderBy: { code: "asc" },
     }),
     prisma.order.findMany({

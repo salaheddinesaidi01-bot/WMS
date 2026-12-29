@@ -99,6 +99,7 @@ export function FinishedProductsView({
   // Modal Créer / Modifier Produit fini
   const [bomOpen, setBomOpen] = React.useState(false);
   const [editingId, setEditingId] = React.useState<string | undefined>(undefined);
+  const [editingSku, setEditingSku] = React.useState<string>("");
   const [name, setName] = React.useState("");
   const [unit, setUnit] = React.useState("pièce");
   const [isCustomProduct, setIsCustomProduct] = React.useState(false);
@@ -107,6 +108,7 @@ export function FinishedProductsView({
   const [semiWholesalePrice, setSemiWholesalePrice] = React.useState("");
   const [wholesalePrice, setWholesalePrice] = React.useState("");
   const [alertLevel, setAlertLevel] = React.useState("");
+  const [initialStock, setInitialStock] = React.useState("");
   const [laborCost, setLaborCost] = React.useState("0");
   const [energyCost, setEnergyCost] = React.useState("0");
   const [otherCost, setOtherCost] = React.useState("0");
@@ -128,6 +130,7 @@ export function FinishedProductsView({
 
   function openNewBom(custom: boolean) {
     setEditingId(undefined);
+    setEditingSku("");
     setName("");
     setUnit("pièce");
     setIsCustomProduct(custom);
@@ -136,6 +139,7 @@ export function FinishedProductsView({
     setSemiWholesalePrice("");
     setWholesalePrice("");
     setAlertLevel("");
+    setInitialStock("");
     setLaborCost("0");
     setEnergyCost("0");
     setOtherCost("0");
@@ -145,6 +149,7 @@ export function FinishedProductsView({
 
   function openEditBom(p: FinishedProductRow) {
     setEditingId(p.id);
+    setEditingSku(p.sku);
     setName(p.name);
     setUnit(p.unit || "pièce");
     setIsCustomProduct(p.isCustomProduct);
@@ -153,6 +158,7 @@ export function FinishedProductsView({
     setSemiWholesalePrice(p.semiWholesalePrice > 0 ? String(p.semiWholesalePrice) : "");
     setWholesalePrice(p.wholesalePrice > 0 ? String(p.wholesalePrice) : "");
     setAlertLevel(String(p.alertLevel));
+    setInitialStock("");
     setLaborCost(String(p.laborCost));
     setEnergyCost(String(p.energyCost));
     setOtherCost(String(p.otherCost));
@@ -220,6 +226,7 @@ export function FinishedProductsView({
         semiWholesalePrice: Number(semiWholesalePrice) || 0,
         wholesalePrice: Number(wholesalePrice) || 0,
         alertLevel: Number(alertLevel) || 5,
+        initialStock: editingId ? 0 : Math.max(0, Number(initialStock) || 0),
         laborCost: Number(laborCost) || 0,
         energyCost: Number(energyCost) || 0,
         otherCost: Number(otherCost) || 0,
@@ -599,6 +606,17 @@ export function FinishedProductsView({
 
             <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
               <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Référence (auto)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={editingId ? editingSku : "Automatique (PR01, PR02...)"}
+                  className="w-full rounded-lg border border-border bg-muted px-3 py-2 font-mono text-xs text-muted-foreground"
+                />
+              </div>
+              <div>
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">Type</label>
                 <select
                   value={isCustomProduct ? "CUSTOM" : "STANDARD"}
@@ -610,7 +628,9 @@ export function FinishedProductsView({
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-muted-foreground">Unité</label>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Unité de fabrication
+                </label>
                 <select
                   value={unit}
                   onChange={(e) => setUnit(e.target.value)}
@@ -623,6 +643,27 @@ export function FinishedProductsView({
                   ))}
                 </select>
               </div>
+              {!editingId ? (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Quantité en stock (initiale)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={initialStock}
+                    onChange={(e) => setInitialStock(e.target.value)}
+                    placeholder="0"
+                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm tabular-nums"
+                  />
+                </div>
+              ) : (
+                <div className="flex items-end">
+                  <span className="text-xs text-muted-foreground pb-2">
+                    Pour ajouter du stock, utilisez <strong>+ Produire</strong>.
+                  </span>
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">
                   Nom du produit *
@@ -721,26 +762,36 @@ export function FinishedProductsView({
                   const units = mp ? getCompatibleUnits(mp.unit) : ["pièce"];
                   return (
                     <div key={idx} className="flex items-center gap-2">
-                      <select
-                        value={line.rawMaterialId}
-                        onChange={(e) => {
-                          const m = rawMaterials.find((x) => x.id === e.target.value);
-                          setRecipeLines((prev) =>
-                            prev.map((x, i) =>
-                              i === idx
-                                ? { ...x, rawMaterialId: e.target.value, unit: m?.unit ?? "pièce" }
-                                : x
-                            )
-                          );
-                        }}
-                        className="flex-1 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
-                      >
-                        {rawMaterials.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.code} — {m.name} ({formatDZD(m.costPrice)}/{m.unit})
-                          </option>
-                        ))}
-                      </select>
+                      <div className="flex-1 min-w-0">
+                        <select
+                          value={line.rawMaterialId}
+                          onChange={(e) => {
+                            const m = rawMaterials.find((x) => x.id === e.target.value);
+                            setRecipeLines((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? { ...x, rawMaterialId: e.target.value, unit: m?.unit ?? "pièce" }
+                                  : x
+                              )
+                            );
+                          }}
+                          className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
+                        >
+                          {rawMaterials.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.code} — {m.name} (Stock : {m.stock} {m.unit} · {formatDZD(m.costPrice)}/{m.unit})
+                            </option>
+                          ))}
+                        </select>
+                        {mp && (
+                          <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+                            Stock disponible :{" "}
+                            <span className={mp.stock > 0 ? "font-semibold text-emerald-700 dark:text-emerald-400" : "font-semibold text-rose-600"}>
+                              {mp.stock} {mp.unit}
+                            </span>
+                          </div>
+                        )}
+                      </div>
                       <input
                         type="number"
                         min="0.001"

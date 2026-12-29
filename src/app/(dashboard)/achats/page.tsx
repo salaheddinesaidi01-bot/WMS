@@ -20,7 +20,7 @@ export default async function AchatsPage() {
         select: { currency: true, enableProductionModule: true },
       }),
       prisma.rawMaterial.findMany({
-        where: { workspaceId: session.workspaceId },
+        where: { workspaceId: session.workspaceId, category: "MP" },
         orderBy: { code: "asc" },
       }),
     ]);

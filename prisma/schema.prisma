@@ -734,6 +734,7 @@ model RawMaterial {
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   code        String
   name        String
+  category    String    @default("MP") // MP | SUPPLY
   unit        String    @default("pièce")
   stock       Decimal   @default(0) @db.Decimal(12, 3)
   costPrice   Decimal   @default(0) @db.Decimal(12, 2) // PMP

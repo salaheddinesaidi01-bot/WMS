@@ -116,7 +116,7 @@ export default async function CodDashboardPage() {
       }),
       getPersonnelData(wsId),
       prisma.rawMaterial.findMany({
-        where: { workspaceId: wsId },
+        where: { workspaceId: wsId, category: "MP" },
         select: { id: true, stock: true, costPrice: true },
       }),
     ]);
