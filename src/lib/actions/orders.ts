@@ -10,9 +10,13 @@ import { getPriceForTier } from "@/lib/production-units";
 import type { ActionResult } from "@/lib/types/cod";
 
 export interface CreateOrderItemInput {
-  productId: string;
+  productId?: string;
   quantity: number;
   unitPrice?: number;
+  customProduct?: {
+    name: string;
+    unit?: string;
+  };
 }
 
 export interface CreateCodOrderInput {
@@ -109,6 +113,7 @@ async function resolveDefaultWarehouseId(
 
 function revalidateOrderPaths() {
   revalidatePath("/commandes");
+  revalidatePath("/produits-finis");
   revalidatePath("/stock");
   revalidatePath("/finance");
   revalidatePath("/");
@@ -169,10 +174,24 @@ export async function createCodOrder(
         }
       }
 
-      const productIds = Array.from(new Set(input.items.map((i) => i.productId)));
-      const products = await tx.product.findMany({
-        where: { workspaceId: session.workspaceId, id: { in: productIds } },
+      const wsInfo = await tx.workspace.findUnique({
+        where: { id: session.workspaceId },
+        select: { enableProductionModule: true },
       });
+      const isProdMode = Boolean(wsInfo?.enableProductionModule);
+
+      const productIds = Array.from(
+        new Set(
+          input.items
+            .map((i) => i.productId)
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      const products = productIds.length
+        ? await tx.product.findMany({
+            where: { workspaceId: session.workspaceId, id: { in: productIds } },
+          })
+        : [];
       const productMap = new Map(products.map((p) => [p.id, p]));
 
       const preparedItems: Array<{
@@ -181,15 +200,89 @@ export async function createCodOrder(
         quantity: number;
         unitPrice: number;
         totalLine: number;
+        isCustomLine?: boolean;
       }> = [];
 
+      let nextPrNumber = -1;
+      async function allocateCustomPrSku(): Promise<string> {
+        if (nextPrNumber < 0) {
+          const existing = await tx.product.findMany({
+            where: { workspaceId: session.workspaceId, sku: { startsWith: "PR" } },
+            select: { sku: true },
+          });
+          let maxN = 0;
+          const re = /^PR(\d+)$/i;
+          for (const r of existing) {
+            const m = re.exec(r.sku);
+            if (m?.[1]) maxN = Math.max(maxN, Number(m[1]));
+          }
+          nextPrNumber = maxN;
+        }
+        nextPrNumber += 1;
+        return `PR${String(nextPrNumber).padStart(2, "0")}`;
+      }
+
       let subtotal = 0;
+      let hasCustomLine = false;
       for (const item of input.items) {
         const qty = Number(item.quantity);
         if (!Number.isFinite(qty) || qty <= 0) {
           throw new CodStockError("Les quantités doivent être strictement positives.");
         }
-        const product = productMap.get(item.productId);
+
+        if (item.customProduct) {
+          if (!isProdMode) {
+            throw new CodStockError(
+              "Les produits sur mesure sont réservés au mode Production."
+            );
+          }
+          const customName = item.customProduct.name.trim();
+          if (!customName) {
+            throw new CodStockError("Indiquez le nom du produit sur mesure.");
+          }
+          const customUnit = (item.customProduct.unit ?? "").trim() || "pièce";
+          const unitPrice = Math.max(0, Number(item.unitPrice ?? 0) || 0);
+          const sku = await allocateCustomPrSku();
+          const newProd = await tx.product.create({
+            data: {
+              workspaceId: session.workspaceId,
+              sku,
+              name: customName,
+              unit: customUnit,
+              category: `Sur mesure — ${customerName}`,
+              costPrice: 0,
+              salePrice: unitPrice,
+              alertLevel: 0,
+              isActive: true,
+              isFinishedProduct: true,
+              isCustomProduct: true,
+              costMode: "INCLUDED",
+            },
+            select: { id: true, name: true },
+          });
+          await tx.warehouseStock.create({
+            data: {
+              warehouseId,
+              productId: newProd.id,
+              quantityAvailable: 0,
+              quantityReserved: 0,
+            },
+          });
+          const totalLine = qty * unitPrice;
+          subtotal += totalLine;
+          hasCustomLine = true;
+          preparedItems.push({
+            productId: newProd.id,
+            title: newProd.name,
+            quantity: qty,
+            unitPrice,
+            totalLine,
+            isCustomLine: true,
+          });
+          continue;
+        }
+
+        const product = item.productId ? productMap.get(item.productId) : undefined;
         if (!product) {
           throw new CodStockError("Produit introuvable dans cet espace de travail.");
         }
@@ -229,7 +322,7 @@ export async function createCodOrder(
         input.priceTier === "WHOLESALE" || input.priceTier === "SEMI_WHOLESALE"
           ? input.priceTier
           : "RETAIL";
-      const isCustomOrder = Boolean(input.isCustomOrder);
+      const isCustomOrder = Boolean(input.isCustomOrder) || hasCustomLine;
       const paymentStatus =
         amountPaid >= totalCOD ? "PAID" : amountPaid > 0 ? "PARTIAL" : "UNPAID";
       const orderNumber = await allocateOrderNumber(tx, session.workspaceId);
@@ -302,12 +395,18 @@ export async function createCodOrder(
           depositAmount,
           warehouseId,
           suggestedCourier: input.suggestedCourier ?? "YALIDINE",
-          stockReserved: Boolean(input.confirmImmediately),
+          stockReserved: Boolean(input.confirmImmediately) && !hasCustomLine,
           stockDeducted: false,
           confirmedAt: input.confirmImmediately ? new Date() : null,
           notes: input.notes?.trim() || null,
           items: {
-            create: preparedItems,
+            create: preparedItems.map((line) => ({
+              productId: line.productId,
+              title: line.title,
+              quantity: line.quantity,
+              unitPrice: line.unitPrice,
+              totalLine: line.totalLine,
+            })),
           },
         },
         select: { id: true, orderNumber: true },
@@ -315,6 +414,7 @@ export async function createCodOrder(
 
       if (input.confirmImmediately) {
         for (const line of preparedItems) {
+          if (line.isCustomLine) continue;
           await applyWarehouseStockMovement(tx, {
             workspaceId: session.workspaceId,
             warehouseId,

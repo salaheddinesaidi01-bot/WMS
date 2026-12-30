@@ -315,12 +315,6 @@ export function FinishedProductsView({
         </div>
         <div className="flex flex-wrap gap-2">
           <button
-            onClick={() => openNewBom(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 py-2 text-xs font-semibold hover:bg-muted"
-          >
-            <Plus className="h-3.5 w-3.5" /> Produit personnalisé
-          </button>
-          <button
             onClick={() => openNewBom(false)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90"
           >
@@ -392,8 +386,8 @@ export function FinishedProductsView({
                       colSpan={6}
                       className="px-4 py-12 text-center text-xs text-muted-foreground"
                     >
-                      Aucun produit fini créé. Cliquez sur « + Ajouter à la gamme » ou « + Produit
-                      personnalisé ».
+                      Aucun produit fini créé. Cliquez sur « + Ajouter à la gamme » (les produits sur
+                      mesure se créent directement depuis Ventes).
                     </td>
                   </tr>
                 ) : (
@@ -414,7 +408,11 @@ export function FinishedProductsView({
                                   : "border-blue-200 bg-blue-50 text-blue-700"
                               }`}
                             >
-                              {p.isCustomProduct ? "Sur mesure" : "Gamme"}
+                              {p.isCustomProduct
+                                ? p.category?.startsWith("Sur mesure")
+                                  ? p.category
+                                  : "Sur mesure"
+                                : "Gamme"}
                             </span>
                             {maxCap !== null && (
                               <span
@@ -615,17 +613,6 @@ export function FinishedProductsView({
                   value={editingId ? editingSku : "Automatique (PR01, PR02...)"}
                   className="w-full rounded-lg border border-border bg-muted px-3 py-2 font-mono text-xs text-muted-foreground"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-muted-foreground">Type</label>
-                <select
-                  value={isCustomProduct ? "CUSTOM" : "STANDARD"}
-                  onChange={(e) => setIsCustomProduct(e.target.value === "CUSTOM")}
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
-                >
-                  <option value="STANDARD">Notre gamme (standard)</option>
-                  <option value="CUSTOM">Produit personnalisé (sur mesure)</option>
-                </select>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">

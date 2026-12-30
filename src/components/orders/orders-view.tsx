@@ -60,6 +60,7 @@ interface OrdersViewProps {
   products: ProductDTO[];
   warehouses: WarehouseDTO[];
   customers: CustomerDTO[];
+  isProductionMode?: boolean;
   companyInfo: CompanyPrintInfo;
 }
 
@@ -151,6 +152,7 @@ export function OrdersView({
   products,
   warehouses,
   customers,
+  isProductionMode = false,
   companyInfo,
 }: OrdersViewProps) {
   const router = useRouter();
@@ -209,7 +211,14 @@ export function OrdersView({
   const [retOrderReason, setRetOrderReason] = useState("Produit défectueux");
   const [retOrderAccount, setRetOrderAccount] = useState("Espèces");
   const [orderLines, setOrderLines] = useState<
-    Array<{ productId: string; quantity: string; unitPrice: string }>
+    Array<{
+      productId: string;
+      quantity: string;
+      unitPrice: string;
+      isCustom?: boolean;
+      customName?: string;
+      customUnit?: string;
+    }>
   >(() => {
     const first = products[0];
     return first
@@ -428,13 +437,27 @@ export function OrdersView({
         confirmImmediately,
         amountPaid: computedAmountPaid,
         priceTier,
-        isCustomOrder,
-        depositAmount: isCustomOrder ? Math.max(0, Number(depositAmountInput) || 0) : 0,
-        items: orderLines.map((l) => ({
-          productId: l.productId,
-          quantity: Number(l.quantity) || 0,
-          unitPrice: Number(l.unitPrice) || 0,
-        })),
+        isCustomOrder: isCustomOrder || orderLines.some((l) => l.isCustom),
+        depositAmount:
+          isCustomOrder || orderLines.some((l) => l.isCustom)
+            ? Math.max(0, Number(depositAmountInput) || 0)
+            : 0,
+        items: orderLines.map((l) =>
+          l.isCustom
+            ? {
+                quantity: Number(l.quantity) || 0,
+                unitPrice: Number(l.unitPrice) || 0,
+                customProduct: {
+                  name: (l.customName ?? "").trim(),
+                  unit: l.customUnit || "pièce",
+                },
+              }
+            : {
+                productId: l.productId,
+                quantity: Number(l.quantity) || 0,
+                unitPrice: Number(l.unitPrice) || 0,
+              }
+        ),
       });
 
       if (!res.ok) {
@@ -1323,40 +1346,105 @@ export function OrdersView({
                       <option value="WHOLESALE">Tarif Gros</option>
                     </select>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const first = products[0];
-                      if (!first) return;
-                      const unitPrice =
-                        priceTier === "WHOLESALE" && (first.wholesalePrice ?? 0) > 0
-                          ? first.wholesalePrice!
-                          : priceTier === "SEMI_WHOLESALE" && (first.semiWholesalePrice ?? 0) > 0
-                            ? first.semiWholesalePrice!
-                            : first.salePrice;
-                      setOrderLines((prev) => [
-                        ...prev,
-                        {
-                          productId: first.id,
-                          quantity: "1",
-                          unitPrice: String(unitPrice),
-                        },
-                      ]);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Ajouter ligne
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isProductionMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCustomOrder(true);
+                          setOrderLines((prev) => [
+                            ...prev,
+                            {
+                              productId: "",
+                              quantity: "1",
+                              unitPrice: "0",
+                              isCustom: true,
+                              customName: "",
+                              customUnit: "pièce",
+                            },
+                          ]);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-purple-300 bg-purple-50 px-2 py-1 text-xs font-semibold text-purple-700 hover:bg-purple-100"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Produit sur mesure
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const first = products[0];
+                        if (!first) return;
+                        const unitPrice =
+                          priceTier === "WHOLESALE" && (first.wholesalePrice ?? 0) > 0
+                            ? first.wholesalePrice!
+                            : priceTier === "SEMI_WHOLESALE" && (first.semiWholesalePrice ?? 0) > 0
+                              ? first.semiWholesalePrice!
+                              : first.salePrice;
+                        setOrderLines((prev) => [
+                          ...prev,
+                          {
+                            productId: first.id,
+                            quantity: "1",
+                            unitPrice: String(unitPrice),
+                          },
+                        ]);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Ajouter ligne
+                    </button>
+                  </div>
                 </div>
 
                 {orderLines.length === 0 ? (
                   <p className="text-xs text-rose-400">
-                    Aucun produit disponible. Créez d&apos;abord un produit dans Gestion de stock.
+                    Aucun produit disponible. Créez d&apos;abord un produit dans Gestion de stock
+                    {isProductionMode ? " ou cliquez sur « + Produit sur mesure »." : "."}
                   </p>
                 ) : (
                   orderLines.map((line, index) => (
                     <div key={index} className="grid grid-cols-12 gap-2 items-center">
+                      {line.isCustom ? (
+                        <div className="col-span-6 flex gap-1.5">
+                          <input
+                            type="text"
+                            required
+                            value={line.customName ?? ""}
+                            onChange={(e) =>
+                              setOrderLines((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === index ? { ...item, customName: e.target.value } : item
+                                )
+                              )
+                            }
+                            placeholder="Nom du produit sur mesure..."
+                            className="w-full rounded-lg border border-purple-300 bg-purple-50/40 px-2.5 py-1.5 text-sm text-foreground"
+                          />
+                          <select
+                            value={line.customUnit ?? "pièce"}
+                            onChange={(e) =>
+                              setOrderLines((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === index ? { ...item, customUnit: e.target.value } : item
+                                )
+                              )
+                            }
+                            className="rounded-lg border border-purple-300 bg-background px-2 py-1.5 text-xs text-foreground"
+                            title="Unité"
+                          >
+                            <option value="pièce">pièce</option>
+                            <option value="kg">kg</option>
+                            <option value="g">g</option>
+                            <option value="L">L</option>
+                            <option value="mL">mL</option>
+                            <option value="m">m</option>
+                            <option value="cm">cm</option>
+                            <option value="mm">mm</option>
+                          </select>
+                        </div>
+                      ) : (
                       <select
                         value={line.productId}
                         onChange={(e) => {
@@ -1388,6 +1476,7 @@ export function OrdersView({
                           </option>
                         ))}
                       </select>
+                      )}
 
                       <input
                         type="number"

@@ -25,6 +25,7 @@ export default async function CommandesPage() {
         ai: true,
         logoDataUrl: true,
         vatRate: true,
+        enableProductionModule: true,
       },
     }),
   ]);
@@ -35,6 +36,7 @@ export default async function CommandesPage() {
       products={products}
       warehouses={warehouses}
       customers={customers}
+      isProductionMode={Boolean(workspace?.enableProductionModule)}
       companyInfo={{
         storeName: workspace?.storeName ?? "Mon Entreprise",
         phone: workspace?.phone ?? "",
